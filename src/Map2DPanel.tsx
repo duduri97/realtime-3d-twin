@@ -6,7 +6,6 @@ import TileLayer from 'ol/layer/Tile';
 import ImageLayer from 'ol/layer/Image';
 import VectorLayer from 'ol/layer/Vector';
 import OSM from 'ol/source/OSM';
-import XYZ from 'ol/source/XYZ';
 import ImageWMS from 'ol/source/ImageWMS';
 import ImageCanvasSource from 'ol/source/ImageCanvas';
 import VectorSource from 'ol/source/Vector';
@@ -19,8 +18,13 @@ import { getLength } from 'ol/sphere';
 import { Circle as CircleStyle, Fill, Stroke, Style, Text as TextStyle } from 'ol/style';
 import type { EquipmentNode } from './sensorStream';
 import { gridToWgs84 } from './ecosystemClient';
+import { fetchQaSnapshot, qaIntegrationEnabled, sampleSnapshot, zoneFeatures } from './publishedLayer';
 
 export type WmsMode = 'AUTO_8080' | 'GEOSERVER_8600' | 'OFFLINE_CANVAS';
+
+type QaLayerState =
+  | { status: 'loading' | 'unavailable' }
+  | { status: 'sample' | 'live'; versionId: string; revision: number; features: Feature[] };
 
 interface Map2DPanelProps {
   nodes: EquipmentNode[];
@@ -50,10 +54,11 @@ export function Map2DPanel({
   const mapElRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<Map | null>(null);
   const baseOsmRef = useRef<TileLayer<OSM> | null>(null);
-  const baseDarkRef = useRef<TileLayer<XYZ> | null>(null);
+  const baseDarkRef = useRef<TileLayer<OSM> | null>(null);
   const wmsLayerRef = useRef<ImageLayer<ImageWMS | ImageCanvasSource> | null>(null);
   const equipSourceRef = useRef<VectorSource>(new VectorSource());
   const measureSourceRef = useRef<VectorSource>(new VectorSource());
+  const qaSourceRef = useRef<VectorSource>(new VectorSource());
   const drawRef = useRef<Draw | null>(null);
 
   const [baseStyle, setBaseStyle] = useState<'DARK' | 'OSM'>('DARK');
@@ -65,6 +70,15 @@ export function Map2DPanel({
   const [measuredText, setMeasuredText] = useState<string>('');
   const [cursorCoord, setCursorCoord] = useState<string>('126.97800, 37.56650');
   const [zoomLevel, setZoomLevel] = useState<number>(15);
+  const [qaRefresh, setQaRefresh] = useState(0);
+  const [qaLayer, setQaLayer] = useState<QaLayerState>(() => qaIntegrationEnabled
+    ? { status: 'loading' }
+    : {
+        status: 'sample',
+        versionId: sampleSnapshot.versionId,
+        revision: sampleSnapshot.revision,
+        features: zoneFeatures(sampleSnapshot),
+      });
 
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -85,10 +99,8 @@ export function Map2DPanel({
     });
 
     const darkLayer = new TileLayer({
-      source: new XYZ({
-        url: 'https://{a-d}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-        attributions: '&copy; OpenStreetMap &copy; CARTO',
-      }),
+      className: 'ol-layer-dark-osm',
+      source: new OSM(),
       visible: true,
     });
 
@@ -96,6 +108,14 @@ export function Map2DPanel({
       source: createWmsSource(wmsMode),
       opacity: wmsOpacity,
       visible: wmsVisible,
+    });
+
+    const qaLayer = new VectorLayer({
+      source: qaSourceRef.current,
+      style: new Style({
+        fill: new Fill({ color: 'rgba(250, 204, 21, 0.20)' }),
+        stroke: new Stroke({ color: '#facc15', width: 2.5, lineDash: [8, 5] }),
+      }),
     });
 
     const equipLayer = new VectorLayer({
@@ -123,7 +143,7 @@ export function Map2DPanel({
 
     const map = new Map({
       target: mapElRef.current,
-      layers: [darkLayer, osmLayer, wmsLayer, equipLayer, measureLayer],
+      layers: [darkLayer, osmLayer, wmsLayer, qaLayer, equipLayer, measureLayer],
       view: new View({
         center: fromLonLat(SEOUL_ANCHOR),
         zoom: 15,
@@ -164,6 +184,36 @@ export function Map2DPanel({
       map.setTarget(undefined);
     };
   }, []);
+
+  useEffect(() => {
+    if (!qaIntegrationEnabled) return;
+    let current = true;
+
+    fetchQaSnapshot()
+      .then((snapshot) => {
+        if (current) {
+          setQaLayer({
+            status: 'live',
+            versionId: snapshot.versionId,
+            revision: snapshot.revision,
+            features: zoneFeatures(snapshot),
+          });
+        }
+      })
+      .catch(() => {
+        if (current) setQaLayer({ status: 'unavailable' });
+      });
+
+    return () => { current = false; };
+  }, [qaRefresh]);
+
+  useEffect(() => {
+    const source = qaSourceRef.current;
+    source.clear();
+    if (qaLayer.status === 'sample' || qaLayer.status === 'live') {
+      source.addFeatures(qaLayer.features);
+    }
+  }, [qaLayer]);
 
   // Switch Base Map
   useEffect(() => {
@@ -325,6 +375,29 @@ export function Map2DPanel({
         {measuredText && (
           <button className="mini-btn" onClick={clearMeasure}>
             측정값: {measuredText} (초기화)
+          </button>
+        )}
+      </div>
+
+      <div className="map2d-toolbar qa-layer-toolbar">
+        <span className="qa-layer-status" role="status">
+          안전구역 · {qaLayer.status === 'sample' && '샘플 v1'}
+          {qaLayer.status === 'live' && (
+            <>리비전 {qaLayer.revision} · <code>{qaLayer.versionId}</code></>
+          )}
+          {qaLayer.status === 'loading' && '불러오는 중'}
+          {qaLayer.status === 'unavailable' && '연동 불가'}
+        </span>
+        {qaIntegrationEnabled && (
+          <button
+            className="mini-btn"
+            disabled={qaLayer.status === 'loading'}
+            onClick={() => {
+              setQaLayer({ status: 'loading' });
+              setQaRefresh((refresh) => refresh + 1);
+            }}
+          >
+            안전구역 새로고침
           </button>
         )}
       </div>

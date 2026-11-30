@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TwinCanvas, type RenderMetrics } from './TwinCanvas';
 import { Map2DPanel } from './Map2DPanel';
+import { ActivityMonitorPanel } from './ActivityMonitorPanel';
 import {
   createEquipmentGrid,
   stepTelemetry,
@@ -8,6 +9,7 @@ import {
   type EquipmentNode,
 } from './sensorStream';
 import {
+  emitUserBeacon,
   gridToWgs84,
   probeBackends,
   querySpatialOpenApi,
@@ -20,7 +22,7 @@ import {
 
 export default function App() {
   const [equipCount, setEquipCount] = useState(1600);
-  const [viewMode, setViewMode] = useState<'3D' | '2D' | 'SPLIT'>('SPLIT');
+  const [viewMode, setViewMode] = useState<'3D' | '2D' | 'SPLIT' | 'MONITOR'>('SPLIT');
   const [useInstancing, setUseInstancing] = useState(true);
   const [streaming, setStreaming] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -63,6 +65,7 @@ export default function App() {
     async (node: EquipmentNode) => {
       setSelected(node);
       setFocusIndex(node.index);
+      emitUserBeacon('CLICK', '설비 상세 포커싱 조회', node.id, 0, conn.spatialOnline);
 
       if (conn.spatialOnline) {
         querySpatialOpenApi(node.x, node.z)
@@ -267,49 +270,74 @@ export default function App() {
         <div className="view-mode-bar">
           <button
             className={viewMode === 'SPLIT' ? 'mode-btn active' : 'mode-btn'}
-            onClick={() => setViewMode('SPLIT')}
+            onClick={() => {
+              setViewMode('SPLIT');
+              emitUserBeacon('PAGE_VIEW', '2D·3D 분할 관제 화면', 'SPLIT_VIEW', 0, conn.spatialOnline);
+            }}
           >
             2D WMS · 3D 트윈 분할 연동
           </button>
           <button
             className={viewMode === '3D' ? 'mode-btn active' : 'mode-btn'}
-            onClick={() => setViewMode('3D')}
+            onClick={() => {
+              setViewMode('3D');
+              emitUserBeacon('PAGE_VIEW', '3D 디지털 트윈 화면', '3D_TWIN', 0, conn.spatialOnline);
+            }}
           >
             3D 디지털 트윈 (Three.js)
           </button>
           <button
             className={viewMode === '2D' ? 'mode-btn active' : 'mode-btn'}
-            onClick={() => setViewMode('2D')}
+            onClick={() => {
+              setViewMode('2D');
+              emitUserBeacon('PAGE_VIEW', '2D WMS 이미지 지도 화면', 'WMS_MAP', 0, conn.spatialOnline);
+            }}
           >
             2D 이미지 지도 (OpenLayers · GeoServer WMS)
           </button>
+          <button
+            className={viewMode === 'MONITOR' ? 'mode-btn active' : 'mode-btn'}
+            onClick={() => {
+              setViewMode('MONITOR');
+              emitUserBeacon('PAGE_VIEW', '사용자·API 로그 모니터링 콘솔', 'LOG_MONITOR', 0, conn.spatialOnline);
+            }}
+          >
+            사용자·API 로그 모니터
+          </button>
         </div>
 
-        <div className={`stage stage-${viewMode.toLowerCase()}`}>
-          {(viewMode === '2D' || viewMode === 'SPLIT') && (
-            <div className="pane">
-              <Map2DPanel
-                nodes={nodes}
-                revision={revision}
-                selected={selected}
-                spatialOnline={conn.spatialOnline}
-                onSelectNode={inspectNodeAcrossEcosystem}
-              />
-            </div>
-          )}
-          {(viewMode === '3D' || viewMode === 'SPLIT') && (
-            <div className="pane">
-              <TwinCanvas
-                nodes={nodes}
-                useInstancing={useInstancing}
-                revision={revision}
-                focusIndex={focusIndex}
-                onSelectNode={inspectNodeAcrossEcosystem}
-                onMetrics={setMetrics}
-              />
-            </div>
-          )}
-        </div>
+        {viewMode === 'MONITOR' ? (
+          <ActivityMonitorPanel
+            spatialOnline={conn.spatialOnline}
+            sqlLabOnline={conn.sqlLabOnline}
+          />
+        ) : (
+          <div className={`stage stage-${viewMode.toLowerCase()}`}>
+            {(viewMode === '2D' || viewMode === 'SPLIT') && (
+              <div className="pane">
+                <Map2DPanel
+                  nodes={nodes}
+                  revision={revision}
+                  selected={selected}
+                  spatialOnline={conn.spatialOnline}
+                  onSelectNode={inspectNodeAcrossEcosystem}
+                />
+              </div>
+            )}
+            {(viewMode === '3D' || viewMode === 'SPLIT') && (
+              <div className="pane">
+                <TwinCanvas
+                  nodes={nodes}
+                  useInstancing={useInstancing}
+                  revision={revision}
+                  focusIndex={focusIndex}
+                  onSelectNode={inspectNodeAcrossEcosystem}
+                  onMetrics={setMetrics}
+                />
+              </div>
+            )}
+          </div>
+        )}
       </main>
     </div>
   );

@@ -2,6 +2,18 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Published QA safety-zone overlay with release metadata, a local-only read proxy, and a labelled standalone sample.
+
+## [1.1.0] - 2026-11-30
+
+### Added
+- **3-Tab Activity & Security Log Monitoring Console** (`ActivityMonitorPanel`): 24h traffic histogram, Top operations/layers with `Other` bucketing, `401/403/429` security block filter, formula-injection-safe UTF-8 BOM CSV export, 6s auto-refresh with monotonic sequence guard, and interactive 75% log pruning simulator.
+- Watermark-free Dark OSM 2D basemap filter and responsive layout fixes verified via live browser QA.
+
 ## [1.0.0] - 2026-11-26
 
 ### Added
