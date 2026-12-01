@@ -2,6 +2,12 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
+## [1.5.0] - 2026-12-01
+
+### Added
+- **2D Section Line → Subsurface Utility 2D Cross-Section (`SubsurfaceSectionPanel`) & 3D Underground Pipe View** (`subsurfaceSection.ts`, `Map2DPanel.tsx`, `TwinCanvas.tsx`): projects WGS84 cut lines into `EPSG:5186` meters (preventing `+26.1%` Web Mercator scale inflation), computes chainage/crown/invert depths and `<0.8m` excavation clearance alerts across 6 utility corridors, and renders interactive SVG 2D profiles + 3D cylindrical pipes & excavation curtains with Dual-Mode `:8080` sync.
+- **Expanded `Vitest` Geometry Suite** (`src/__tests__/subsurfaceSection.test.ts`) & Node 24 GitHub Actions upgrade (`actions/checkout@v6`, `actions/setup-node@v6`).
+
 ## [1.4.0] - 2026-12-01
 
 ### Added

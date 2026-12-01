@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TwinCanvas, type RenderMetrics } from './TwinCanvas';
 import { Map2DPanel } from './Map2DPanel';
 import { ActivityMonitorPanel } from './ActivityMonitorPanel';
@@ -30,6 +30,14 @@ import {
   type SafetyZoneSnapshot,
   type SpatialFilterPolygon,
 } from './publishedLayer';
+import {
+  PRESET_EXCAVATION_LINE,
+  computeLocalCrossSection,
+  resolveCrossSection,
+  type CrossSectionReport,
+  type SectionLine,
+} from './subsurfaceSection';
+import { SubsurfaceSectionPanel } from './SubsurfaceSectionPanel';
 
 export default function App() {
   const [equipCount, setEquipCount] = useState(1600);
@@ -41,6 +49,10 @@ export default function App() {
   const [showSafetyZones, setShowSafetyZones] = useState(true);
   const [safetyZones, setSafetyZones] = useState<SafetyZoneSnapshot>(sampleSnapshot);
   const [spatialFilter, setSpatialFilter] = useState<SpatialFilterPolygon | null>(null);
+  const [sectionLine, setSectionLine] = useState<SectionLine | null>(null);
+  const [excavationDepth, setExcavationDepth] = useState(1.85);
+  const [showSubsurface3D, setShowSubsurface3D] = useState(false);
+  const [sectionReport, setSectionReport] = useState<CrossSectionReport | null>(null);
 
   const [revision, setRevision] = useState(0);
   const [alarms, setAlarms] = useState<AlarmEvent[]>([]);
@@ -56,6 +68,7 @@ export default function App() {
   const [spatialInfo, setSpatialInfo] = useState<SpatialNodeInfo | null>(null);
   const [sqlInfo, setSqlInfo] = useState<SqlHistoryInfo | null>(null);
   const [ackBusy, setAckBusy] = useState(false);
+  const inspectSeqRef = useRef(0);
 
   const nodes = useMemo(() => createEquipmentGrid(equipCount), [equipCount]);
 
@@ -94,24 +107,77 @@ export default function App() {
     [conn.spatialOnline]
   );
 
+  const handleChangeSectionLine = useCallback(
+    (next: SectionLine | null) => {
+      setSectionLine(next);
+      if (next) {
+        setShowSubsurface3D(true);
+        emitUserBeacon('CLICK', `2D→3D 지하관로 단면 분석 (${next.label})`, 'SUBSURFACE_SECTION', 0, conn.spatialOnline);
+      } else {
+        setSectionReport(null);
+      }
+    },
+    [conn.spatialOnline]
+  );
+
+  useEffect(() => {
+    if (!sectionLine) {
+      setSectionReport(null);
+      return;
+    }
+    // Instant synchronous 60fps local EPSG:5186 update while slider moves
+    setSectionReport((prev) =>
+      computeLocalCrossSection(
+        sectionLine,
+        excavationDepth,
+        undefined,
+        prev?.sourceLabel ?? (conn.spatialOnline ? 'OPENAPI :8080 (EPSG:5186)' : 'STANDALONE EPSG:5186')
+      )
+    );
+    if (!conn.spatialOnline) {
+      return;
+    }
+    const abortCtrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      resolveCrossSection(sectionLine, excavationDepth, true, abortCtrl.signal).then((rep) => {
+        if (!abortCtrl.signal.aborted) {
+          setSectionReport(rep);
+        }
+      });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      abortCtrl.abort();
+    };
+  }, [sectionLine, excavationDepth, conn.spatialOnline]);
+
   const inspectNodeAcrossEcosystem = useCallback(
     async (node: EquipmentNode) => {
+      const seq = ++inspectSeqRef.current;
       setSelected(node);
       setFocusIndex(node.index);
       emitUserBeacon('CLICK', '설비 상세 포커싱 조회', node.id, 0, conn.spatialOnline);
 
       if (conn.spatialOnline) {
         querySpatialOpenApi(node.x, node.z, node.height)
-          .then(setSpatialInfo)
-          .catch(() => setSpatialInfo(null));
+          .then((info) => {
+            if (inspectSeqRef.current === seq) setSpatialInfo(info);
+          })
+          .catch(() => {
+            if (inspectSeqRef.current === seq) setSpatialInfo(null);
+          });
       } else {
         setSpatialInfo(null);
       }
 
       if (conn.sqlLabOnline) {
         querySqlTuningHistory(node.id)
-          .then(setSqlInfo)
-          .catch(() => setSqlInfo(null));
+          .then((info) => {
+            if (inspectSeqRef.current === seq) setSqlInfo(info);
+          })
+          .catch(() => {
+            if (inspectSeqRef.current === seq) setSqlInfo(null);
+          });
       } else {
         setSqlInfo(null);
       }
@@ -194,7 +260,7 @@ export default function App() {
       <aside className="sidebar">
         <header>
           <h1>Realtime 3D Digital Twin</h1>
-          <p className="sub">4-Repo v1.4 · 2D→3D Spatial Filter &amp; RTC Precision</p>
+          <p className="sub">4-Repo v1.5 · Subsurface 2D/3D Section &amp; RTC Precision</p>
         </header>
 
         <section className="card">
@@ -316,6 +382,22 @@ export default function App() {
                 }
               >
                 {spatialFilter ? `공간필터 해제 (${matchedSet?.size ?? 0}대)` : '2D→3D 샘플 영역필터'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleChangeSectionLine(sectionLine ? null : PRESET_EXCAVATION_LINE)
+                }
+              >
+                {sectionLine ? '지하단면 닫기' : '2D→3D 지하관로 단면'}
+              </button>
+            </div>
+            <div className="ack-row">
+              <button
+                type="button"
+                onClick={() => setShowSubsurface3D((v) => !v)}
+              >
+                {showSubsurface3D ? '3D 지하관로 숨김' : '3D 지하관로 투시'}
               </button>
               <button type="button" onClick={() => setStreaming((s) => !s)}>
                 {streaming ? '스트림 일시정지' : '스트림 재개'}
@@ -454,44 +536,64 @@ export default function App() {
             sqlLabOnline={conn.sqlLabOnline}
           />
         ) : (
-          <div className={`stage stage-${viewMode.toLowerCase()}`}>
-            {(viewMode === '2D' || viewMode === 'SPLIT') && (
-              <div className="pane">
-                <Map2DPanel
-                  nodes={nodes}
-                  revision={revision}
-                  selected={selected}
-                  spatialOnline={conn.spatialOnline}
-                  safetyZones={safetyZones}
-                  showSafetyZones={showSafetyZones}
-                  spatialFilter={spatialFilter}
-                  matchedSet={matchedSet}
-                  onToggleSafetyZones={setShowSafetyZones}
-                  onRefreshSafetyZones={() => syncSafetyZones(conn.spatialOnline)}
-                  onChangeSpatialFilter={handleChangeSpatialFilter}
-                  onSelectNode={inspectNodeAcrossEcosystem}
-                />
-              </div>
+          <>
+            <div className={`stage stage-${viewMode.toLowerCase()}`}>
+              {(viewMode === '2D' || viewMode === 'SPLIT') && (
+                <div className="pane">
+                  <Map2DPanel
+                    nodes={nodes}
+                    revision={revision}
+                    selected={selected}
+                    spatialOnline={conn.spatialOnline}
+                    safetyZones={safetyZones}
+                    showSafetyZones={showSafetyZones}
+                    spatialFilter={spatialFilter}
+                    matchedSet={matchedSet}
+                    sectionLine={sectionLine}
+                    sectionReport={sectionReport}
+                    showSubsurface3D={showSubsurface3D}
+                    onToggleSafetyZones={setShowSafetyZones}
+                    onRefreshSafetyZones={() => syncSafetyZones(conn.spatialOnline)}
+                    onChangeSpatialFilter={handleChangeSpatialFilter}
+                    onChangeSectionLine={handleChangeSectionLine}
+                    onSelectNode={inspectNodeAcrossEcosystem}
+                  />
+                </div>
+              )}
+              {(viewMode === '3D' || viewMode === 'SPLIT') && (
+                <div className="pane">
+                  <TwinCanvas
+                    nodes={nodes}
+                    useInstancing={useInstancing}
+                    revision={revision}
+                    focusIndex={focusIndex}
+                    safetyZones={safetyZones}
+                    showSafetyZones={showSafetyZones}
+                    spatialFilter={spatialFilter}
+                    matchedSet={matchedSet}
+                    sectionLine={sectionLine}
+                    sectionReport={sectionReport}
+                    showSubsurface3D={showSubsurface3D}
+                    precisionMode={precisionMode}
+                    clippingX={clippingX}
+                    onSelectNode={inspectNodeAcrossEcosystem}
+                    onMetrics={setMetrics}
+                  />
+                </div>
+              )}
+            </div>
+            {sectionLine && sectionReport && (
+              <SubsurfaceSectionPanel
+                sectionLine={sectionLine}
+                report={sectionReport}
+                excavationDepth={excavationDepth}
+                showSubsurface3D={showSubsurface3D}
+                onChangeExcavationDepth={setExcavationDepth}
+                onToggleSubsurface3D={setShowSubsurface3D}
+                onClose={() => handleChangeSectionLine(null)}
+              />
             )}
-            {(viewMode === '3D' || viewMode === 'SPLIT') && (
-              <div className="pane">
-                <TwinCanvas
-                  nodes={nodes}
-                  useInstancing={useInstancing}
-                  revision={revision}
-                  focusIndex={focusIndex}
-                  safetyZones={safetyZones}
-                  showSafetyZones={showSafetyZones}
-                  spatialFilter={spatialFilter}
-                  matchedSet={matchedSet}
-                  precisionMode={precisionMode}
-                  clippingX={clippingX}
-                  onSelectNode={inspectNodeAcrossEcosystem}
-                  onMetrics={setMetrics}
-                />
-              </div>
-            )}
-          </div>
+          </>
         )}
       </main>
     </div>

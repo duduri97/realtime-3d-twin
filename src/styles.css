@@ -115,3 +115,25 @@ button:hover { background: #0369a1; }
 .prune-result { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #020617; border-left: 3px solid #34d399; font-size: 0.8rem; display: flex; flex-direction: column; gap: 4px; }
 .cluster-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .cluster-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; background: #020617; border-left: 3px solid #ef4444; }
+
+/* Subsurface 2D Cross-Section Profile Dock (v1.5.0) */
+.subsurface-dock { background: #0f172a; border-top: 1px solid #334155; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.subsurface-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.subsurface-title-group { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.82rem; color: #f8fafc; }
+.subsurface-meta { font-size: 0.74rem; color: #94a3b8; }
+.subsurface-meta code { color: #38bdf8; }
+.subsurface-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.subsurface-controls .chk { flex-direction: row; align-items: center; gap: 5px; font-size: 0.76rem; }
+.inline-slider { flex-direction: row; align-items: center; gap: 6px; font-size: 0.76rem; color: #cbd5e1; }
+.inline-slider input[type="range"] { width: 96px; }
+.subsurface-kpis { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-danger { background: #ef444428 !important; color: #fca5a5 !important; border: 1px solid #ef4444; }
+.chip-ok { background: #05966928 !important; color: #6ee7b7 !important; border: 1px solid #059669; }
+.subsurface-svg-wrap { width: 100%; overflow-x: auto; }
+.subsurface-svg { width: 100%; min-width: 640px; height: 158px; display: block; border: 1px solid #1e293b; border-radius: 8px; background: #020617; }
+.pipe-hit-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.pipe-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 6px; background: #020617; border: 1px solid #334155; font-size: 0.71rem; color: #e2e8f0; }
+.pipe-pill i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.pipe-pill.risk-critical_strike { border-color: #ef4444; color: #fecaca; }
+.pipe-pill.risk-warning_clearance { border-color: #f59e0b; color: #fde68a; }
+.pipe-pill.risk-safe { border-color: #10b981; color: #a7f3d0; }

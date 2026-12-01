@@ -9,6 +9,11 @@ import {
   type SafetyZoneSnapshot,
   type SpatialFilterPolygon,
 } from './publishedLayer';
+import {
+  SYNTHETIC_SUBSURFACE_CORRIDORS,
+  type CrossSectionReport,
+  type SectionLine,
+} from './subsurfaceSection';
 
 export interface RenderMetrics {
   fps: number;
@@ -25,6 +30,9 @@ interface TwinCanvasProps {
   showSafetyZones: boolean;
   spatialFilter: SpatialFilterPolygon | null;
   matchedSet: Set<number> | null;
+  sectionLine: SectionLine | null;
+  sectionReport: CrossSectionReport | null;
+  showSubsurface3D: boolean;
   precisionMode: PrecisionMode;
   clippingX: number;
   onSelectNode: (node: EquipmentNode) => void;
@@ -47,6 +55,9 @@ export function TwinCanvas({
   showSafetyZones,
   spatialFilter,
   matchedSet,
+  sectionLine,
+  sectionReport,
+  showSubsurface3D,
   precisionMode,
   clippingX,
   onSelectNode,
@@ -54,10 +65,13 @@ export function TwinCanvas({
 }: TwinCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
   const instancedRef = useRef<THREE.InstancedMesh | null>(null);
   const standardMeshesRef = useRef<THREE.Mesh[]>([]);
   const zoneGroupRef = useRef<THREE.Group | null>(null);
   const filterGroupRef = useRef<THREE.Group | null>(null);
+  const corridorPipesGroupRef = useRef<THREE.Group | null>(null);
+  const subsurfaceGroupRef = useRef<THREE.Group | null>(null);
   const dummyRef = useRef<THREE.Object3D>(new THREE.Object3D());
   const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(-1, 0, 0), 65));
   const cameraTargetRef = useRef<{ pos: THREE.Vector3; look: THREE.Vector3 } | null>(null);
@@ -94,7 +108,8 @@ export function TwinCanvas({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.maxPolarAngle = Math.PI / 2.05;
+    controls.maxPolarAngle = Math.PI * 0.6;
+    controlsRef.current = controls;
 
     scene.add(new THREE.AmbientLight('#cbd5e1', 0.8));
     const dirLight = new THREE.DirectionalLight('#ffffff', 1.2);
@@ -111,6 +126,14 @@ export function TwinCanvas({
     const filterGroup = new THREE.Group();
     scene.add(filterGroup);
     filterGroupRef.current = filterGroup;
+
+    const corridorPipesGroup = new THREE.Group();
+    scene.add(corridorPipesGroup);
+    corridorPipesGroupRef.current = corridorPipesGroup;
+
+    const subsurfaceGroup = new THREE.Group();
+    scene.add(subsurfaceGroup);
+    subsurfaceGroupRef.current = subsurfaceGroup;
 
     const geometry = new THREE.BoxGeometry(1.5, 1, 1.5);
     const dummy = dummyRef.current;
@@ -227,6 +250,8 @@ export function TwinCanvas({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       disposeObjectGroup(zoneGroup);
       disposeObjectGroup(filterGroup);
+      disposeObjectGroup(corridorPipesGroup);
+      disposeObjectGroup(subsurfaceGroup);
       if (instancedRef.current) {
         (instancedRef.current.material as THREE.Material).dispose();
         instancedRef.current.dispose();
@@ -278,6 +303,107 @@ export function TwinCanvas({
     const pts2d = spatialFilter.ringLonLat.map(([lon, lat]) => wgs84ToGrid(lon, lat));
     addExtrudedFence(group, pts2d, 4.2, '#0ea5e9', '#38bdf8', 0.16);
   }, [spatialFilter, nodes.length, useInstancing]);
+
+  // Render static 3D underground utility conduits below GL 0m (rebuilt only when visibility toggles)
+  const hasActiveSection = Boolean(sectionLine);
+  useEffect(() => {
+    const pipeGroup = corridorPipesGroupRef.current;
+    if (!pipeGroup) return;
+    disposeObjectGroup(pipeGroup);
+    if (!showSubsurface3D && !hasActiveSection) return;
+
+    const depthVisualScale = 3.2;
+    const upAxis = new THREE.Vector3(0, 1, 0);
+
+    for (const corridor of SYNTHETIC_SUBSURFACE_CORRIDORS) {
+      const pipeRadius = Math.max(0.22, (corridor.diameterMm / 1000.0) * 0.65);
+      for (let i = 0; i < corridor.waypoints.length - 1; i++) {
+        const w1 = corridor.waypoints[i];
+        const w2 = corridor.waypoints[i + 1];
+        const [x1, z1] = wgs84ToGrid(w1.lon, w1.lat);
+        const [x2, z2] = wgs84ToGrid(w2.lon, w2.lat);
+        const p1 = new THREE.Vector3(x1, -w1.depthMeters * depthVisualScale, z1);
+        const p2 = new THREE.Vector3(x2, -w2.depthMeters * depthVisualScale, z2);
+        const dir = new THREE.Vector3().subVectors(p2, p1);
+        const len = dir.length();
+        if (len < 0.05) continue;
+
+        const cylGeom = new THREE.CylinderGeometry(pipeRadius, pipeRadius, len, 14);
+        const cylMat = new THREE.MeshStandardMaterial({
+          color: corridor.colorHex,
+          roughness: 0.28,
+          metalness: 0.45,
+          emissive: corridor.colorHex,
+          emissiveIntensity: 0.22,
+        });
+        const mesh = new THREE.Mesh(cylGeom, cylMat);
+        mesh.position.copy(p1).add(p2).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(upAxis, dir.clone().normalize());
+        pipeGroup.add(mesh);
+      }
+    }
+  }, [showSubsurface3D, hasActiveSection, nodes.length, useInstancing]);
+
+  // Render dynamic A->B excavation section curtain & intersection risk markers
+  useEffect(() => {
+    const group = subsurfaceGroupRef.current;
+    if (!group) return;
+    disposeObjectGroup(group);
+    if (!sectionLine) return;
+
+    const depthVisualScale = 3.2;
+    const [sx, sz] = wgs84ToGrid(sectionLine.startLonLat[0], sectionLine.startLonLat[1]);
+    const [ex, ez] = wgs84ToGrid(sectionLine.endLonLat[0], sectionLine.endLonLat[1]);
+    const excavBottomY = -(sectionReport?.excavationDepthMeters ?? 1.85) * depthVisualScale;
+    const topY = 2.0;
+
+    const curtainVerts = new Float32Array([
+      sx, topY, sz,
+      ex, topY, ez,
+      ex, excavBottomY, ez,
+      sx, topY, sz,
+      ex, excavBottomY, ez,
+      sx, excavBottomY, sz,
+    ]);
+    const curtainGeom = new THREE.BufferGeometry();
+    curtainGeom.setAttribute('position', new THREE.BufferAttribute(curtainVerts, 3));
+    curtainGeom.computeVertexNormals();
+    const curtainMat = new THREE.MeshBasicMaterial({
+      color: '#fb7185',
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    group.add(new THREE.Mesh(curtainGeom, curtainMat));
+
+    const cutBorder = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(sx, topY, sz),
+      new THREE.Vector3(ex, topY, ez),
+      new THREE.Vector3(ex, excavBottomY, ez),
+      new THREE.Vector3(sx, excavBottomY, sz),
+      new THREE.Vector3(sx, topY, sz),
+    ]);
+    group.add(new THREE.Line(cutBorder, new THREE.LineBasicMaterial({ color: '#fda4af' })));
+
+    if (sectionReport) {
+      for (const hit of sectionReport.hits) {
+        const [hx, hz] = wgs84ToGrid(hit.lon, hit.lat);
+        const hy = -hit.centerDepthMeters * depthVisualScale;
+        const markerColor =
+          hit.riskLevel === 'CRITICAL_STRIKE'
+            ? '#ef4444'
+            : hit.riskLevel === 'WARNING_CLEARANCE'
+              ? '#f59e0b'
+              : '#34d399';
+        const sphereGeom = new THREE.SphereGeometry(hit.riskLevel === 'SAFE' ? 0.65 : 0.95, 14, 14);
+        const sphereMat = new THREE.MeshBasicMaterial({ color: markerColor });
+        const marker = new THREE.Mesh(sphereGeom, sphereMat);
+        marker.position.set(hx, hy, hz);
+        group.add(marker);
+      }
+    }
+  }, [sectionLine, sectionReport, nodes.length, useInstancing]);
 
   // Sync updated colors, spatial filter dimming, and RTC vs Direct Float32 positions without rebuilding scene
   useEffect(() => {

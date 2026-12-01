@@ -26,9 +26,15 @@ import {
   type SafetyZoneSnapshot,
   type SpatialFilterPolygon,
 } from './publishedLayer';
+import {
+  PRESET_EXCAVATION_LINE,
+  SYNTHETIC_SUBSURFACE_CORRIDORS,
+  type CrossSectionReport,
+  type SectionLine,
+} from './subsurfaceSection';
 
 export type WmsMode = 'AUTO_8080' | 'GEOSERVER_8600' | 'OFFLINE_CANVAS';
-type DrawMode = 'NONE' | 'MEASURE' | 'FILTER_POLYGON' | 'FILTER_RADIUS';
+type DrawMode = 'NONE' | 'MEASURE' | 'FILTER_POLYGON' | 'FILTER_RADIUS' | 'SECTION_LINE';
 
 interface Map2DPanelProps {
   nodes: EquipmentNode[];
@@ -39,9 +45,13 @@ interface Map2DPanelProps {
   showSafetyZones: boolean;
   spatialFilter: SpatialFilterPolygon | null;
   matchedSet: Set<number> | null;
+  sectionLine: SectionLine | null;
+  sectionReport: CrossSectionReport | null;
+  showSubsurface3D: boolean;
   onToggleSafetyZones: (visible: boolean) => void;
   onRefreshSafetyZones: () => void;
   onChangeSpatialFilter: (filter: SpatialFilterPolygon | null) => void;
+  onChangeSectionLine: (line: SectionLine | null) => void;
   onSelectNode: (node: EquipmentNode) => void;
 }
 
@@ -64,9 +74,13 @@ export function Map2DPanel({
   showSafetyZones,
   spatialFilter,
   matchedSet,
+  sectionLine,
+  sectionReport,
+  showSubsurface3D,
   onToggleSafetyZones,
   onRefreshSafetyZones,
   onChangeSpatialFilter,
+  onChangeSectionLine,
   onSelectNode,
 }: Map2DPanelProps) {
   const mapElRef = useRef<HTMLDivElement | null>(null);
@@ -76,6 +90,8 @@ export function Map2DPanel({
   const wmsLayerRef = useRef<ImageLayer<ImageWMS | ImageCanvasSource> | null>(null);
   const safetyZoneSourceRef = useRef<VectorSource>(new VectorSource());
   const safetyZoneLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const corridorSourceRef = useRef<VectorSource>(new VectorSource());
+  const sectionSourceRef = useRef<VectorSource>(new VectorSource());
   const filterSourceRef = useRef<VectorSource>(new VectorSource());
   const equipSourceRef = useRef<VectorSource>(new VectorSource());
   const measureSourceRef = useRef<VectorSource>(new VectorSource());
@@ -95,6 +111,8 @@ export function Map2DPanel({
   nodesRef.current = nodes;
   const onSelectNodeRef = useRef(onSelectNode);
   onSelectNodeRef.current = onSelectNode;
+  const onChangeSectionLineRef = useRef(onChangeSectionLine);
+  onChangeSectionLineRef.current = onChangeSectionLine;
 
   useEffect(() => {
     if (spatialOnline && wmsMode === 'OFFLINE_CANVAS') {
@@ -185,9 +203,49 @@ export function Map2DPanel({
       }),
     });
 
+    const corridorLayer = new VectorLayer({
+      source: corridorSourceRef.current,
+      style: (feat) =>
+        new Style({
+          stroke: new Stroke({
+            color: String(feat.get('colorHex') || '#38bdf8'),
+            width: 2.2,
+            lineDash: [5, 5],
+          }),
+        }),
+    });
+
+    const sectionLayer = new VectorLayer({
+      source: sectionSourceRef.current,
+      style: (feat) => {
+        const kind = feat.get('featureKind');
+        if (kind === 'HIT_POINT') {
+          const risk = String(feat.get('riskLevel') || 'SAFE');
+          const fillHex = risk === 'CRITICAL_STRIKE' ? '#ef4444' : risk === 'WARNING_CLEARANCE' ? '#f59e0b' : '#34d399';
+          return new Style({
+            image: new CircleStyle({
+              radius: risk === 'SAFE' ? 5.5 : 7.5,
+              fill: new Fill({ color: fillHex }),
+              stroke: new Stroke({ color: '#020617', width: 2 }),
+            }),
+          });
+        }
+        return new Style({
+          stroke: new Stroke({ color: '#fb7185', width: 3.2, lineDash: [8, 4] }),
+          text: new TextStyle({
+            text: String(feat.get('label') || 'A → B 절단선'),
+            fill: new Fill({ color: '#ffe4e6' }),
+            stroke: new Stroke({ color: '#020617', width: 3 }),
+            font: '700 11px sans-serif',
+            offsetY: -10,
+          }),
+        });
+      },
+    });
+
     const map = new Map({
       target: mapElRef.current,
-      layers: [darkLayer, osmLayer, wmsLayer, safetyZoneLayer, filterLayer, equipLayer, measureLayer],
+      layers: [darkLayer, osmLayer, wmsLayer, corridorLayer, safetyZoneLayer, filterLayer, equipLayer, sectionLayer, measureLayer],
       view: new View({
         center: fromLonLat(SEOUL_ANCHOR),
         zoom: 15,
@@ -258,6 +316,7 @@ export function Map2DPanel({
   }, [showSafetyZones]);
 
   useEffect(() => {
+    if (drawMode === 'FILTER_POLYGON' || drawMode === 'FILTER_RADIUS') return;
     filterSourceRef.current.clear();
     if (!spatialFilter || spatialFilter.ringLonLat.length < 4) return;
     const coords3857 = spatialFilter.ringLonLat.map((pt) => fromLonLat(pt));
@@ -267,7 +326,48 @@ export function Map2DPanel({
         label: spatialFilter.label,
       })
     );
-  }, [spatialFilter]);
+  }, [spatialFilter, drawMode]);
+
+  useEffect(() => {
+    corridorSourceRef.current.clear();
+    if (!showSubsurface3D && !sectionLine) return;
+    for (const c of SYNTHETIC_SUBSURFACE_CORRIDORS) {
+      const coords = c.waypoints.map((w) => fromLonLat([w.lon, w.lat]));
+      corridorSourceRef.current.addFeature(
+        new Feature({
+          geometry: new LineString(coords),
+          colorHex: c.colorHex,
+        })
+      );
+    }
+  }, [showSubsurface3D, sectionLine]);
+
+  useEffect(() => {
+    if (drawMode === 'SECTION_LINE') return;
+    sectionSourceRef.current.clear();
+    if (!sectionLine) return;
+    sectionSourceRef.current.addFeature(
+      new Feature({
+        geometry: new LineString([
+          fromLonLat(sectionLine.startLonLat),
+          fromLonLat(sectionLine.endLonLat),
+        ]),
+        featureKind: 'CUT_LINE',
+        label: sectionLine.label,
+      })
+    );
+    if (sectionReport) {
+      for (const h of sectionReport.hits) {
+        sectionSourceRef.current.addFeature(
+          new Feature({
+            geometry: new Point(fromLonLat([h.lon, h.lat])),
+            featureKind: 'HIT_POINT',
+            riskLevel: h.riskLevel,
+          })
+        );
+      }
+    }
+  }, [sectionLine, sectionReport, drawMode]);
 
   useEffect(() => {
     const src = equipSourceRef.current;
@@ -393,6 +493,29 @@ export function Map2DPanel({
       });
       map.addInteraction(draw);
       drawRef.current = draw;
+    } else if (drawMode === 'SECTION_LINE') {
+      const draw = new Draw({
+        source: sectionSourceRef.current,
+        type: 'LineString',
+        maxPoints: 2,
+      });
+      draw.on('drawstart', () => sectionSourceRef.current.clear());
+      draw.on('drawend', (evt) => {
+        const lineGeom = evt.feature.getGeometry() as LineString;
+        const coords = lineGeom.getCoordinates();
+        if (coords.length >= 2 && getLength(lineGeom) >= 1.0) {
+          const [sLon, sLat] = toLonLat(coords[0]);
+          const [eLon, eLat] = toLonLat(coords[coords.length - 1]);
+          onChangeSectionLineRef.current({
+            label: '사용자 지정 굴착 단면 (A→B)',
+            startLonLat: [Number(sLon.toFixed(6)), Number(sLat.toFixed(6))],
+            endLonLat: [Number(eLon.toFixed(6)), Number(eLat.toFixed(6))],
+          });
+        }
+        setDrawMode('NONE');
+      });
+      map.addInteraction(draw);
+      drawRef.current = draw;
     }
 
     return () => {
@@ -496,6 +619,25 @@ export function Map2DPanel({
           }}
         >
           샘플 영역필터
+        </button>
+
+        <button
+          type="button"
+          className={`mini-btn ${drawMode === 'SECTION_LINE' ? 'active-btn' : ''}`}
+          onClick={() => toggleDrawMode('SECTION_LINE')}
+        >
+          {drawMode === 'SECTION_LINE' ? '절단선 2점 클릭 중...' : '절단선 A-B 그리기'}
+        </button>
+
+        <button
+          type="button"
+          className={`mini-btn ${sectionLine ? 'active-btn' : ''}`}
+          onClick={() => {
+            setDrawMode('NONE');
+            onChangeSectionLine(sectionLine ? null : PRESET_EXCAVATION_LINE);
+          }}
+        >
+          {sectionLine ? '지하단면 해제' : '샘플 지하단면'}
         </button>
 
         {spatialFilter && (
