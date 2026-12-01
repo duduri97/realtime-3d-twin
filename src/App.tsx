@@ -9,6 +9,7 @@ import {
   type EquipmentNode,
 } from './sensorStream';
 import {
+  computeLocalOriginPrecision,
   emitUserBeacon,
   gridToWgs84,
   probeBackends,
@@ -16,14 +17,18 @@ import {
   querySqlTuningHistory,
   sendConcurrentAcks,
   type BackendConnectionState,
+  type PrecisionMode,
   type SpatialNodeInfo,
   type SqlHistoryInfo,
 } from './ecosystemClient';
 import {
+  PRESET_CORE_FILTER,
+  isPointInPolygonRing,
   isPointInSafetyZones,
   loadActiveSafetyZones,
   sampleSnapshot,
   type SafetyZoneSnapshot,
+  type SpatialFilterPolygon,
 } from './publishedLayer';
 
 export default function App() {
@@ -32,8 +37,10 @@ export default function App() {
   const [useInstancing, setUseInstancing] = useState(true);
   const [streaming, setStreaming] = useState(true);
   const [clippingX, setClippingX] = useState(65);
+  const [precisionMode, setPrecisionMode] = useState<PrecisionMode>('RTC_LOCAL_ORIGIN');
   const [showSafetyZones, setShowSafetyZones] = useState(true);
   const [safetyZones, setSafetyZones] = useState<SafetyZoneSnapshot>(sampleSnapshot);
+  const [spatialFilter, setSpatialFilter] = useState<SpatialFilterPolygon | null>(null);
 
   const [revision, setRevision] = useState(0);
   const [alarms, setAlarms] = useState<AlarmEvent[]>([]);
@@ -77,6 +84,16 @@ export default function App() {
     setRevision((r) => r + 1);
   }, [nodes]);
 
+  const handleChangeSpatialFilter = useCallback(
+    (next: SpatialFilterPolygon | null) => {
+      setSpatialFilter(next);
+      if (next) {
+        emitUserBeacon('CLICK', `2D→3D 공간필터 적용 (${next.label})`, 'SPATIAL_FILTER', 0, conn.spatialOnline);
+      }
+    },
+    [conn.spatialOnline]
+  );
+
   const inspectNodeAcrossEcosystem = useCallback(
     async (node: EquipmentNode) => {
       setSelected(node);
@@ -84,7 +101,7 @@ export default function App() {
       emitUserBeacon('CLICK', '설비 상세 포커싱 조회', node.id, 0, conn.spatialOnline);
 
       if (conn.spatialOnline) {
-        querySpatialOpenApi(node.x, node.z)
+        querySpatialOpenApi(node.x, node.z, node.height)
           .then(setSpatialInfo)
           .catch(() => setSpatialInfo(null));
       } else {
@@ -127,10 +144,23 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [streaming, nodes]);
 
+  const matchedSet = useMemo(() => {
+    if (!spatialFilter || spatialFilter.ringLonLat.length < 4) return null;
+    const set = new Set<number>();
+    for (const n of nodes) {
+      const [lon, lat] = gridToWgs84(n.x, n.z);
+      if (isPointInPolygonRing(lon, lat, spatialFilter.ringLonLat)) {
+        set.add(n.index);
+      }
+    }
+    return set;
+  }, [nodes, spatialFilter]);
+
   const counts = useMemo(() => {
     let warn = 0;
     let alarm = 0;
     let zoneBreaches = 0;
+    let filteredAbnormal = 0;
     for (const n of nodes) {
       if (n.status === 'WARN') warn++;
       else if (n.status === 'ALARM') alarm++;
@@ -140,17 +170,31 @@ export default function App() {
         if (isPointInSafetyZones(lon, lat, safetyZones)) {
           zoneBreaches++;
         }
+        if (matchedSet && matchedSet.has(n.index)) {
+          filteredAbnormal++;
+        }
       }
     }
-    return { normal: nodes.length - warn - alarm, warn, alarm, zoneBreaches };
-  }, [nodes, revision, safetyZones]);
+    return {
+      normal: nodes.length - warn - alarm,
+      warn,
+      alarm,
+      zoneBreaches,
+      filteredAbnormal,
+    };
+  }, [nodes, revision, safetyZones, matchedSet]);
+
+  const selectedPrecision = useMemo(() => {
+    const target = selected ?? nodes[Math.min(18, nodes.length - 1)];
+    return computeLocalOriginPrecision(target.x, target.z, target.height);
+  }, [selected, nodes]);
 
   return (
     <div className="layout">
       <aside className="sidebar">
         <header>
           <h1>Realtime 3D Digital Twin</h1>
-          <p className="sub">4-Repo Ecosystem · InstancedMesh &amp; ClippingPlane</p>
+          <p className="sub">4-Repo v1.3 · 2D→3D Spatial Filter &amp; RTC Precision</p>
         </header>
 
         <section className="card">
@@ -179,7 +223,7 @@ export default function App() {
         </section>
 
         <section className="card">
-          <h2>렌더링 &amp; 3D 단면 절토 제어</h2>
+          <h2>렌더링 · 단면 절토 · RTC 정밀도</h2>
           <div className="kpi-grid">
             <div className="kpi">
               <span>FPS</span>
@@ -192,8 +236,10 @@ export default function App() {
               </strong>
             </div>
             <div className="kpi">
-              <span>설비 수</span>
-              <strong>{equipCount.toLocaleString()}</strong>
+              <span>공간필터 매칭</span>
+              <strong className="ok">
+                {matchedSet ? `${matchedSet.size.toLocaleString()}대` : `${equipCount.toLocaleString()}대 (전체)`}
+              </strong>
             </div>
             <div className="kpi">
               <span>안전구역 내 이상</span>
@@ -214,6 +260,32 @@ export default function App() {
                 <option value="standard">Individual Mesh (N Draw Calls)</option>
               </select>
             </label>
+            <label>
+              좌표 정밀도 파이프라인 (Float32 Jitter 비교)
+              <select
+                aria-label="좌표 정밀도 파이프라인"
+                value={precisionMode}
+                onChange={(e) => setPrecisionMode(e.target.value as PrecisionMode)}
+              >
+                <option value="RTC_LOCAL_ORIGIN">RTC 로컬 원점 (lx, ly, lz · 오차 0.008mm)</option>
+                <option value="DIRECT_FLOAT32_3857">투영좌표 Float32 직접 업로드 (최대 1,000mm 떨림)</option>
+              </select>
+            </label>
+            <div className="rtc-callout">
+              <div>
+                <span>EPSG:3857 원좌표:</span>{' '}
+                <code>{selectedPrecision.projectedX.toLocaleString()}, {selectedPrecision.projectedY.toLocaleString()}m</code>
+              </div>
+              <div>
+                <span>RTC 오프셋 (lx, lz):</span>{' '}
+                <code>{selectedPrecision.lx}m, {selectedPrecision.lz}m</code>{' '}
+                <strong className={precisionMode === 'DIRECT_FLOAT32_3857' ? 'danger' : 'ok'}>
+                  {precisionMode === 'DIRECT_FLOAT32_3857'
+                    ? `(양자화 이탈 ${selectedPrecision.driftMm}mm)`
+                    : '(무손실 정밀 정렬)'}
+                </strong>
+              </div>
+            </div>
             <label>
               가상 설비 규모
               <select
@@ -236,9 +308,19 @@ export default function App() {
                 onChange={(e) => setClippingX(Number(e.target.value))}
               />
             </label>
-            <button type="button" onClick={() => setStreaming((s) => !s)}>
-              {streaming ? '센서 스트림 일시정지' : '센서 스트림 재개'}
-            </button>
+            <div className="ack-row">
+              <button
+                type="button"
+                onClick={() =>
+                  handleChangeSpatialFilter(spatialFilter ? null : PRESET_CORE_FILTER)
+                }
+              >
+                {spatialFilter ? `공간필터 해제 (${matchedSet?.size ?? 0}대)` : '2D→3D 샘플 영역필터'}
+              </button>
+              <button type="button" onClick={() => setStreaming((s) => !s)}>
+                {streaming ? '스트림 일시정지' : '스트림 재개'}
+              </button>
+            </div>
           </div>
         </section>
 
@@ -248,6 +330,9 @@ export default function App() {
             <span className="pill normal">정상 {counts.normal}</span>
             <span className="pill warn">주의 {counts.warn}</span>
             <span className="pill alarm">알람 {counts.alarm}</span>
+            {matchedSet && (
+              <span className="pill filter">필터 내 이상 {counts.filteredAbnormal}</span>
+            )}
           </div>
 
           {selected ? (
@@ -265,8 +350,13 @@ export default function App() {
 
               {spatialInfo && (
                 <div className="sub-box">
-                  <strong>[spatial-openapi-sdk]</strong>
+                  <strong>[spatial-openapi-sdk · OGC/RTC]</strong>
                   <div>EPSG:5179: {spatialInfo.utmkX}, {spatialInfo.utmkY}</div>
+                  {spatialInfo.rtcLx !== undefined && (
+                    <div>
+                      서버 RTC: ({spatialInfo.rtcLx}m, {spatialInfo.rtcLz}m) · Float32 스텝 {spatialInfo.directFloat32WorstStepMm}mm → {spatialInfo.rtcFloat32WorstStepMm}mm
+                    </div>
+                  )}
                   <div>OpenAPI 누적 {spatialInfo.totalOpenApiRequests}회 (롤업 절감 {spatialInfo.rowReductionPercent}%)</div>
                 </div>
               )}
@@ -288,7 +378,7 @@ export default function App() {
               )}
             </div>
           ) : (
-            <p className="hint">3D 설비나 아래 알람을 클릭하면 좌표변환(:8080) 및 대용량 이력/락(:8081) 결과를 조회합니다.</p>
+            <p className="hint">2D 지도에서 다각형·반경을 그려 3D 설비를 공간 필터링하거나, 개별 설비를 클릭해 정밀 좌표를 조회하세요.</p>
           )}
         </section>
 
@@ -374,8 +464,11 @@ export default function App() {
                   spatialOnline={conn.spatialOnline}
                   safetyZones={safetyZones}
                   showSafetyZones={showSafetyZones}
+                  spatialFilter={spatialFilter}
+                  matchedSet={matchedSet}
                   onToggleSafetyZones={setShowSafetyZones}
                   onRefreshSafetyZones={() => syncSafetyZones(conn.spatialOnline)}
+                  onChangeSpatialFilter={handleChangeSpatialFilter}
                   onSelectNode={inspectNodeAcrossEcosystem}
                 />
               </div>
@@ -389,6 +482,9 @@ export default function App() {
                   focusIndex={focusIndex}
                   safetyZones={safetyZones}
                   showSafetyZones={showSafetyZones}
+                  spatialFilter={spatialFilter}
+                  matchedSet={matchedSet}
+                  precisionMode={precisionMode}
                   clippingX={clippingX}
                   onSelectNode={inspectNodeAcrossEcosystem}
                   onMetrics={setMetrics}

@@ -12,6 +12,24 @@ export interface SafetyZoneSnapshot {
   geojson: GeoJSONFeatureCollection;
 }
 
+export interface SpatialFilterPolygon {
+  label: string;
+  ringLonLat: [number, number][];
+  areaSqMeters?: number;
+}
+
+export const PRESET_CORE_FILTER: SpatialFilterPolygon = {
+  label: '중앙 공정 구역 샘플 필터',
+  areaSqMeters: 91_800,
+  ringLonLat: [
+    [126.9761, 37.5651],
+    [126.9799, 37.5651],
+    [126.9799, 37.5679],
+    [126.9761, 37.5679],
+    [126.9761, 37.5651],
+  ],
+};
+
 export const sampleSnapshot: SafetyZoneSnapshot = {
   versionId: '00000000-0000-4000-8000-000000000001',
   revision: 1,
@@ -87,12 +105,12 @@ export function extractPolygonRingsLonLat(snapshot: SafetyZoneSnapshot): Array<{
 export function isPointInSafetyZones(lon: number, lat: number, snapshot: SafetyZoneSnapshot): boolean {
   const zones = extractPolygonRingsLonLat(snapshot);
   for (const z of zones) {
-    if (pointInRing(lon, lat, z.ring)) return true;
+    if (isPointInPolygonRing(lon, lat, z.ring)) return true;
   }
   return false;
 }
 
-function pointInRing(x: number, y: number, ring: [number, number][]): boolean {
+export function isPointInPolygonRing(x: number, y: number, ring: [number, number][]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, yi] = ring[i];

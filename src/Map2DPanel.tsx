@@ -12,15 +12,23 @@ import VectorSource from 'ol/source/Vector';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import LineString from 'ol/geom/LineString';
+import Polygon, { fromCircle } from 'ol/geom/Polygon';
+import type Circle from 'ol/geom/Circle';
 import Draw from 'ol/interaction/Draw';
 import { fromLonLat, toLonLat } from 'ol/proj';
-import { getLength } from 'ol/sphere';
+import { getArea, getLength } from 'ol/sphere';
 import { Circle as CircleStyle, Fill, Stroke, Style, Text as TextStyle } from 'ol/style';
 import type { EquipmentNode } from './sensorStream';
 import { gridToWgs84 } from './ecosystemClient';
-import { zoneFeatures, type SafetyZoneSnapshot } from './publishedLayer';
+import {
+  PRESET_CORE_FILTER,
+  zoneFeatures,
+  type SafetyZoneSnapshot,
+  type SpatialFilterPolygon,
+} from './publishedLayer';
 
 export type WmsMode = 'AUTO_8080' | 'GEOSERVER_8600' | 'OFFLINE_CANVAS';
+type DrawMode = 'NONE' | 'MEASURE' | 'FILTER_POLYGON' | 'FILTER_RADIUS';
 
 interface Map2DPanelProps {
   nodes: EquipmentNode[];
@@ -29,8 +37,11 @@ interface Map2DPanelProps {
   spatialOnline: boolean;
   safetyZones: SafetyZoneSnapshot;
   showSafetyZones: boolean;
+  spatialFilter: SpatialFilterPolygon | null;
+  matchedSet: Set<number> | null;
   onToggleSafetyZones: (visible: boolean) => void;
   onRefreshSafetyZones: () => void;
+  onChangeSpatialFilter: (filter: SpatialFilterPolygon | null) => void;
   onSelectNode: (node: EquipmentNode) => void;
 }
 
@@ -51,8 +62,11 @@ export function Map2DPanel({
   spatialOnline,
   safetyZones,
   showSafetyZones,
+  spatialFilter,
+  matchedSet,
   onToggleSafetyZones,
   onRefreshSafetyZones,
+  onChangeSpatialFilter,
   onSelectNode,
 }: Map2DPanelProps) {
   const mapElRef = useRef<HTMLDivElement | null>(null);
@@ -62,6 +76,7 @@ export function Map2DPanel({
   const wmsLayerRef = useRef<ImageLayer<ImageWMS | ImageCanvasSource> | null>(null);
   const safetyZoneSourceRef = useRef<VectorSource>(new VectorSource());
   const safetyZoneLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const filterSourceRef = useRef<VectorSource>(new VectorSource());
   const equipSourceRef = useRef<VectorSource>(new VectorSource());
   const measureSourceRef = useRef<VectorSource>(new VectorSource());
   const drawRef = useRef<Draw | null>(null);
@@ -71,13 +86,15 @@ export function Map2DPanel({
   const [wmsVisible, setWmsVisible] = useState(true);
   const [equipVisible, setEquipVisible] = useState(true);
   const [wmsOpacity, setWmsOpacity] = useState(0.85);
-  const [measuring, setMeasuring] = useState(false);
+  const [drawMode, setDrawMode] = useState<DrawMode>('NONE');
   const [measuredText, setMeasuredText] = useState<string>('');
   const [cursorCoord, setCursorCoord] = useState<string>('126.97800, 37.56650');
   const [zoomLevel, setZoomLevel] = useState<number>(15);
 
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
+  const onSelectNodeRef = useRef(onSelectNode);
+  onSelectNodeRef.current = onSelectNode;
 
   useEffect(() => {
     if (spatialOnline && wmsMode === 'OFFLINE_CANVAS') {
@@ -121,15 +138,39 @@ export function Map2DPanel({
         }),
     });
 
+    const filterLayer = new VectorLayer({
+      source: filterSourceRef.current,
+      style: (feat) =>
+        new Style({
+          fill: new Fill({ color: 'rgba(56, 189, 248, 0.18)' }),
+          stroke: new Stroke({ color: '#38bdf8', width: 2.6, lineDash: [6, 4] }),
+          text: new TextStyle({
+            text: String(feat.get('label') || '3D 공간필터 영역'),
+            fill: new Fill({ color: '#e0f2fe' }),
+            stroke: new Stroke({ color: '#020617', width: 3 }),
+            font: '600 11px sans-serif',
+          }),
+        }),
+    });
+
     const equipLayer = new VectorLayer({
       source: equipSourceRef.current,
       style: (feat) => {
         const st = feat.get('status') as string;
         const isSelected = Boolean(feat.get('selected'));
+        const dimmed = Boolean(feat.get('dimmed'));
+        if (dimmed && !isSelected) {
+          return new Style({
+            image: new CircleStyle({
+              radius: 3,
+              fill: new Fill({ color: 'rgba(71, 85, 105, 0.35)' }),
+            }),
+          });
+        }
         const color = st === 'ALARM' ? '#ef4444' : st === 'WARN' ? '#f59e0b' : '#38bdf8';
         return new Style({
           image: new CircleStyle({
-            radius: isSelected ? 8 : st === 'NORMAL' ? 4 : 6,
+            radius: isSelected ? 8 : st === 'NORMAL' ? 4.5 : 6.2,
             fill: new Fill({ color }),
             stroke: new Stroke({ color: isSelected ? '#ffffff' : '#0f172a', width: isSelected ? 2.5 : 1.2 }),
           }),
@@ -146,7 +187,7 @@ export function Map2DPanel({
 
     const map = new Map({
       target: mapElRef.current,
-      layers: [darkLayer, osmLayer, wmsLayer, safetyZoneLayer, equipLayer, measureLayer],
+      layers: [darkLayer, osmLayer, wmsLayer, safetyZoneLayer, filterLayer, equipLayer, measureLayer],
       view: new View({
         center: fromLonLat(SEOUL_ANCHOR),
         zoom: 15,
@@ -167,7 +208,7 @@ export function Map2DPanel({
       map.forEachFeatureAtPixel(evt.pixel, (feat) => {
         const idx = feat.get('equipIndex');
         if (typeof idx === 'number' && nodesRef.current[idx]) {
-          onSelectNode(nodesRef.current[idx]);
+          onSelectNodeRef.current(nodesRef.current[idx]);
           return true;
         }
         return false;
@@ -217,6 +258,18 @@ export function Map2DPanel({
   }, [showSafetyZones]);
 
   useEffect(() => {
+    filterSourceRef.current.clear();
+    if (!spatialFilter || spatialFilter.ringLonLat.length < 4) return;
+    const coords3857 = spatialFilter.ringLonLat.map((pt) => fromLonLat(pt));
+    filterSourceRef.current.addFeature(
+      new Feature({
+        geometry: new Polygon([coords3857]),
+        label: spatialFilter.label,
+      })
+    );
+  }, [spatialFilter]);
+
+  useEffect(() => {
     const src = equipSourceRef.current;
     src.clear();
     if (!equipVisible) return;
@@ -226,7 +279,9 @@ export function Map2DPanel({
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
       const isSelected = selected?.index === n.index;
-      if (n.status === 'NORMAL' && !isSelected && i % stride !== 0) continue;
+      const inFilter = matchedSet ? matchedSet.has(n.index) : true;
+      if (n.status === 'NORMAL' && !isSelected && !matchedSet && i % stride !== 0) continue;
+      if (matchedSet && !inFilter && n.status === 'NORMAL' && i % stride !== 0) continue;
 
       const [lon, lat] = gridToWgs84(n.x, n.z);
       const f = new Feature({
@@ -234,6 +289,7 @@ export function Map2DPanel({
         equipIndex: n.index,
         status: n.status,
         selected: isSelected,
+        dimmed: matchedSet ? !inFilter : false,
       });
       if (isSelected) {
         f.setStyle(
@@ -256,7 +312,7 @@ export function Map2DPanel({
       feats.push(f);
     }
     src.addFeatures(feats);
-  }, [nodes, revision, selected, equipVisible]);
+  }, [nodes, revision, selected, equipVisible, matchedSet]);
 
   useEffect(() => {
     if (!selected || !mapRef.current) return;
@@ -276,7 +332,7 @@ export function Map2DPanel({
       drawRef.current = null;
     }
 
-    if (measuring) {
+    if (drawMode === 'MEASURE') {
       const draw = new Draw({
         source: measureSourceRef.current,
         type: 'LineString',
@@ -290,8 +346,62 @@ export function Map2DPanel({
       });
       map.addInteraction(draw);
       drawRef.current = draw;
+    } else if (drawMode === 'FILTER_POLYGON') {
+      const draw = new Draw({
+        source: filterSourceRef.current,
+        type: 'Polygon',
+      });
+      draw.on('drawstart', () => filterSourceRef.current.clear());
+      draw.on('drawend', (evt) => {
+        const poly = evt.feature.getGeometry() as Polygon;
+        const ring3857 = poly.getCoordinates()[0] || [];
+        const ringLonLat = ring3857.map((c) => {
+          const [lon, lat] = toLonLat(c);
+          return [Number(lon.toFixed(6)), Number(lat.toFixed(6))] as [number, number];
+        });
+        if (ringLonLat.length >= 4) {
+          onChangeSpatialFilter({
+            label: '2D 다각형 드로잉 필터',
+            ringLonLat,
+            areaSqMeters: Math.round(getArea(poly)),
+          });
+        }
+        setDrawMode('NONE');
+      });
+      map.addInteraction(draw);
+      drawRef.current = draw;
+    } else if (drawMode === 'FILTER_RADIUS') {
+      const draw = new Draw({
+        source: filterSourceRef.current,
+        type: 'Circle',
+      });
+      draw.on('drawstart', () => filterSourceRef.current.clear());
+      draw.on('drawend', (evt) => {
+        const circle = evt.feature.getGeometry() as Circle;
+        const poly = fromCircle(circle, 32);
+        const ring3857 = poly.getCoordinates()[0] || [];
+        const ringLonLat = ring3857.map((c) => {
+          const [lon, lat] = toLonLat(c);
+          return [Number(lon.toFixed(6)), Number(lat.toFixed(6))] as [number, number];
+        });
+        onChangeSpatialFilter({
+          label: '2D 반경 버퍼 필터',
+          ringLonLat,
+          areaSqMeters: Math.round(getArea(poly)),
+        });
+        setDrawMode('NONE');
+      });
+      map.addInteraction(draw);
+      drawRef.current = draw;
     }
-  }, [measuring]);
+
+    return () => {
+      if (drawRef.current) {
+        map.removeInteraction(drawRef.current);
+        drawRef.current = null;
+      }
+    };
+  }, [drawMode, onChangeSpatialFilter]);
 
   const resetExtent = () => {
     mapRef.current?.getView().animate({
@@ -304,7 +414,11 @@ export function Map2DPanel({
   const clearMeasure = () => {
     measureSourceRef.current.clear();
     setMeasuredText('');
-    setMeasuring(false);
+    if (drawMode === 'MEASURE') setDrawMode('NONE');
+  };
+
+  const toggleDrawMode = (target: DrawMode) => {
+    setDrawMode((prev) => (prev === target ? 'NONE' : target));
   };
 
   return (
@@ -323,12 +437,13 @@ export function Map2DPanel({
 
         <label className="chk">
           <input type="checkbox" checked={wmsVisible} onChange={(e) => setWmsVisible(e.target.checked)} />
-          WMS 이미지 레이어
+          WMS 레이어
         </label>
 
         <label className="chk">
           투명도
           <input
+            aria-label="WMS 투명도"
             type="range"
             min={0.1}
             max={1}
@@ -356,13 +471,53 @@ export function Map2DPanel({
           안전구역 동기화
         </button>
 
+        <button
+          type="button"
+          className={`mini-btn ${drawMode === 'FILTER_POLYGON' ? 'active-btn' : ''}`}
+          onClick={() => toggleDrawMode('FILTER_POLYGON')}
+        >
+          {drawMode === 'FILTER_POLYGON' ? '다각형 그리기 중...' : '다각형 3D필터'}
+        </button>
+
+        <button
+          type="button"
+          className={`mini-btn ${drawMode === 'FILTER_RADIUS' ? 'active-btn' : ''}`}
+          onClick={() => toggleDrawMode('FILTER_RADIUS')}
+        >
+          {drawMode === 'FILTER_RADIUS' ? '반경 드래그 중...' : '반경 3D필터'}
+        </button>
+
+        <button
+          type="button"
+          className="mini-btn"
+          onClick={() => {
+            setDrawMode('NONE');
+            onChangeSpatialFilter(PRESET_CORE_FILTER);
+          }}
+        >
+          샘플 영역필터
+        </button>
+
+        {spatialFilter && (
+          <button
+            type="button"
+            className="mini-btn active-btn"
+            onClick={() => {
+              setDrawMode('NONE');
+              onChangeSpatialFilter(null);
+            }}
+          >
+            필터 해제 ({matchedSet ? matchedSet.size : 0}대)
+          </button>
+        )}
+
         <button type="button" className="mini-btn" onClick={resetExtent}>초기 영역</button>
         <button
           type="button"
-          className={`mini-btn ${measuring ? 'active-btn' : ''}`}
-          onClick={() => setMeasuring((m) => !m)}
+          className={`mini-btn ${drawMode === 'MEASURE' ? 'active-btn' : ''}`}
+          onClick={() => toggleDrawMode('MEASURE')}
         >
-          {measuring ? '거리측정 종료' : '거리 측정'}
+          {drawMode === 'MEASURE' ? '거리측정 종료' : '거리 측정'}
         </button>
         {measuredText && (
           <button type="button" className="mini-btn" onClick={clearMeasure}>
@@ -377,6 +532,11 @@ export function Map2DPanel({
         <span>CRS: EPSG:3857 (표시 EPSG:4326)</span>
         <span>좌표: {cursorCoord}</span>
         <span>Zoom: {zoomLevel}</span>
+        {spatialFilter && (
+          <span>
+            공간필터: {spatialFilter.label} ({matchedSet ? matchedSet.size : 0}대)
+          </span>
+        )}
       </div>
     </div>
   );

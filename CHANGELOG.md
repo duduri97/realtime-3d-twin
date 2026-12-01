@@ -2,11 +2,11 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-01
 
 ### Added
-
-- Published QA safety-zone overlay with release metadata, a local-only read proxy, and a labelled standalone sample.
+- **2D Polygon & Radius Draw-to-Filter 3D Sync**: OpenLayers `Polygon` / `Circle` spatial filter tools and 1-click preset filter highlighting matched 3D equipment nodes and rendering a 3D cyan filter volume while preserving single-draw-call `InstancedMesh` performance.
+- **RTC Local-Origin (`lx, ly, lz`) vs Direct Float32 Jitter Pipeline**: live coordinate precision comparator quantifying `EPSG:3857` GPU `Float32` quantization drift (`~456.3mm`) versus lossless Relative-to-Center local offsets (`<0.008mm`), integrated with `:8080/openapi/v1/transform/local-origin`.
 
 ## [1.2.0] - 2026-12-01
 

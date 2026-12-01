@@ -2,10 +2,12 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { EquipmentNode, EquipStatus } from './sensorStream';
+import { computeLocalOriginPrecision, type PrecisionMode } from './ecosystemClient';
 import {
   extractPolygonRingsLonLat,
   wgs84ToGrid,
   type SafetyZoneSnapshot,
+  type SpatialFilterPolygon,
 } from './publishedLayer';
 
 export interface RenderMetrics {
@@ -21,6 +23,9 @@ interface TwinCanvasProps {
   focusIndex: number | null;
   safetyZones: SafetyZoneSnapshot;
   showSafetyZones: boolean;
+  spatialFilter: SpatialFilterPolygon | null;
+  matchedSet: Set<number> | null;
+  precisionMode: PrecisionMode;
   clippingX: number;
   onSelectNode: (node: EquipmentNode) => void;
   onMetrics: (metrics: RenderMetrics) => void;
@@ -31,6 +36,7 @@ const STATUS_COLOR: Record<EquipStatus, THREE.Color> = {
   WARN: new THREE.Color('#f59e0b'),
   ALARM: new THREE.Color('#ef4444'),
 };
+const DIMMED_COLOR = new THREE.Color('#1e293b');
 
 export function TwinCanvas({
   nodes,
@@ -39,6 +45,9 @@ export function TwinCanvas({
   focusIndex,
   safetyZones,
   showSafetyZones,
+  spatialFilter,
+  matchedSet,
+  precisionMode,
   clippingX,
   onSelectNode,
   onMetrics,
@@ -48,10 +57,16 @@ export function TwinCanvas({
   const instancedRef = useRef<THREE.InstancedMesh | null>(null);
   const standardMeshesRef = useRef<THREE.Mesh[]>([]);
   const zoneGroupRef = useRef<THREE.Group | null>(null);
+  const filterGroupRef = useRef<THREE.Group | null>(null);
+  const dummyRef = useRef<THREE.Object3D>(new THREE.Object3D());
   const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(-1, 0, 0), 65));
   const cameraTargetRef = useRef<{ pos: THREE.Vector3; look: THREE.Vector3 } | null>(null);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
+  const onSelectNodeRef = useRef(onSelectNode);
+  onSelectNodeRef.current = onSelectNode;
+  const onMetricsRef = useRef(onMetrics);
+  onMetricsRef.current = onMetrics;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -93,8 +108,12 @@ export function TwinCanvas({
     scene.add(zoneGroup);
     zoneGroupRef.current = zoneGroup;
 
+    const filterGroup = new THREE.Group();
+    scene.add(filterGroup);
+    filterGroupRef.current = filterGroup;
+
     const geometry = new THREE.BoxGeometry(1.5, 1, 1.5);
-    const dummy = new THREE.Object3D();
+    const dummy = dummyRef.current;
     const activeClipPlanes = [clipPlaneRef.current];
 
     instancedRef.current = null;
@@ -148,13 +167,13 @@ export function TwinCanvas({
       if (instancedRef.current) {
         const hits = raycaster.intersectObject(instancedRef.current);
         if (hits.length > 0 && hits[0].instanceId !== undefined) {
-          onSelectNode(nodesRef.current[hits[0].instanceId]);
+          onSelectNodeRef.current(nodesRef.current[hits[0].instanceId]);
         }
       } else {
         const hits = raycaster.intersectObjects(standardMeshesRef.current);
         if (hits.length > 0) {
           const idx = hits[0].object.userData.equipIndex as number;
-          onSelectNode(nodesRef.current[idx]);
+          onSelectNodeRef.current(nodesRef.current[idx]);
         }
       }
     };
@@ -190,7 +209,7 @@ export function TwinCanvas({
       const now = performance.now();
       if (now - lastTime >= 500) {
         const fps = Math.round((frames * 1000) / (now - lastTime));
-        onMetrics({
+        onMetricsRef.current({
           fps,
           drawCalls: renderer.info.render.calls,
           triangles: renderer.info.render.triangles,
@@ -207,6 +226,7 @@ export function TwinCanvas({
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       disposeObjectGroup(zoneGroup);
+      disposeObjectGroup(filterGroup);
       if (instancedRef.current) {
         (instancedRef.current.material as THREE.Material).dispose();
         instancedRef.current.dispose();
@@ -244,46 +264,66 @@ export function TwinCanvas({
     const zones = extractPolygonRingsLonLat(safetyZones);
     for (const z of zones) {
       const pts2d = z.ring.map(([lon, lat]) => wgs84ToGrid(lon, lat));
-      const shape = new THREE.Shape();
-      pts2d.forEach(([gx, gz], idx) => {
-        if (idx === 0) shape.moveTo(gx, -gz);
-        else shape.lineTo(gx, -gz);
-      });
-
-      const extrudeGeom = new THREE.ExtrudeGeometry(shape, { depth: 3.2, bevelEnabled: false });
-      extrudeGeom.rotateX(-Math.PI / 2);
-      const zoneMat = new THREE.MeshBasicMaterial({
-        color: '#10b981',
-        transparent: true,
-        opacity: 0.14,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      group.add(new THREE.Mesh(extrudeGeom, zoneMat));
-
-      const borderPts = pts2d.map(([gx, gz]) => new THREE.Vector3(gx, 3.25, gz));
-      const lineGeom = new THREE.BufferGeometry().setFromPoints(borderPts);
-      const lineMat = new THREE.LineBasicMaterial({ color: '#34d399' });
-      group.add(new THREE.Line(lineGeom, lineMat));
+      addExtrudedFence(group, pts2d, 3.2, '#10b981', '#34d399', 0.14);
     }
   }, [safetyZones, showSafetyZones, nodes.length, useInstancing]);
 
-  // Sync updated colors without rebuilding scene
+  // Render active 2D-drawn spatial filter polygon as a glowing cyan 3D selection fence
   useEffect(() => {
+    const group = filterGroupRef.current;
+    if (!group) return;
+    disposeObjectGroup(group);
+    if (!spatialFilter || spatialFilter.ringLonLat.length < 4) return;
+
+    const pts2d = spatialFilter.ringLonLat.map(([lon, lat]) => wgs84ToGrid(lon, lat));
+    addExtrudedFence(group, pts2d, 4.2, '#0ea5e9', '#38bdf8', 0.16);
+  }, [spatialFilter, nodes.length, useInstancing]);
+
+  // Sync updated colors, spatial filter dimming, and RTC vs Direct Float32 positions without rebuilding scene
+  useEffect(() => {
+    const dummy = dummyRef.current;
+
     if (instancedRef.current) {
+      const instanced = instancedRef.current;
       nodes.forEach((n, idx) => {
-        instancedRef.current!.setColorAt(idx, STATUS_COLOR[n.status]);
+        const inFilter = matchedSet ? matchedSet.has(n.index) : true;
+        const effHeight = inFilter ? n.height : n.height * 0.32;
+        let px = n.x;
+        let pz = n.z;
+        if (precisionMode === 'DIRECT_FLOAT32_3857') {
+          const q = computeLocalOriginPrecision(n.x, n.z, effHeight);
+          px = q.quantizedX;
+          pz = q.quantizedZ;
+        }
+        dummy.position.set(px, effHeight / 2, pz);
+        dummy.scale.set(1, effHeight, 1);
+        dummy.updateMatrix();
+        instanced.setMatrixAt(idx, dummy.matrix);
+        instanced.setColorAt(idx, inFilter ? STATUS_COLOR[n.status] : DIMMED_COLOR);
       });
-      if (instancedRef.current.instanceColor) {
-        instancedRef.current.instanceColor.needsUpdate = true;
+      instanced.instanceMatrix.needsUpdate = true;
+      if (instanced.instanceColor) {
+        instanced.instanceColor.needsUpdate = true;
       }
     } else if (standardMeshesRef.current.length === nodes.length) {
       nodes.forEach((n, idx) => {
-        const mat = standardMeshesRef.current[idx].material as THREE.MeshStandardMaterial;
-        mat.color.copy(STATUS_COLOR[n.status]);
+        const mesh = standardMeshesRef.current[idx];
+        const inFilter = matchedSet ? matchedSet.has(n.index) : true;
+        const effHeight = inFilter ? n.height : n.height * 0.32;
+        let px = n.x;
+        let pz = n.z;
+        if (precisionMode === 'DIRECT_FLOAT32_3857') {
+          const q = computeLocalOriginPrecision(n.x, n.z, effHeight);
+          px = q.quantizedX;
+          pz = q.quantizedZ;
+        }
+        mesh.position.set(px, effHeight / 2, pz);
+        mesh.scale.set(1, effHeight, 1);
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        mat.color.copy(inFilter ? STATUS_COLOR[n.status] : DIMMED_COLOR);
       });
     }
-  }, [revision, nodes]);
+  }, [revision, nodes, matchedSet, precisionMode, useInstancing]);
 
   useEffect(() => {
     if (focusIndex === null || !nodes[focusIndex]) return;
@@ -295,6 +335,38 @@ export function TwinCanvas({
   }, [focusIndex, nodes]);
 
   return <div ref={containerRef} className="canvas-host" />;
+}
+
+function addExtrudedFence(
+  group: THREE.Group,
+  pts2d: [number, number][],
+  depth: number,
+  fillHex: string,
+  strokeHex: string,
+  opacity: number
+): void {
+  if (pts2d.length < 3) return;
+  const shape = new THREE.Shape();
+  pts2d.forEach(([gx, gz], idx) => {
+    if (idx === 0) shape.moveTo(gx, -gz);
+    else shape.lineTo(gx, -gz);
+  });
+
+  const extrudeGeom = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  extrudeGeom.rotateX(-Math.PI / 2);
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: fillHex,
+    transparent: true,
+    opacity,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  group.add(new THREE.Mesh(extrudeGeom, fillMat));
+
+  const borderPts = pts2d.map(([gx, gz]) => new THREE.Vector3(gx, depth + 0.05, gz));
+  const lineGeom = new THREE.BufferGeometry().setFromPoints(borderPts);
+  const lineMat = new THREE.LineBasicMaterial({ color: strokeHex });
+  group.add(new THREE.Line(lineGeom, lineMat));
 }
 
 function disposeObjectGroup(group: THREE.Group): void {

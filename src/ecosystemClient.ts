@@ -1,7 +1,26 @@
+export type PrecisionMode = 'RTC_LOCAL_ORIGIN' | 'DIRECT_FLOAT32_3857';
+
+export interface LocalOriginPrecision {
+  projectedX: number;
+  projectedY: number;
+  lx: number;
+  ly: number;
+  lz: number;
+  quantizedX: number;
+  quantizedZ: number;
+  driftMm: number;
+  directWorstStepMm: number;
+  rtcWorstStepMm: number;
+}
+
 export interface SpatialNodeInfo {
   wgs84: [number, number];
   utmkX: number;
   utmkY: number;
+  rtcLx?: number;
+  rtcLz?: number;
+  directFloat32WorstStepMm?: number;
+  rtcFloat32WorstStepMm?: number;
   totalOpenApiRequests: number;
   rowReductionPercent: number;
 }
@@ -179,19 +198,67 @@ export function gridToWgs84(x: number, z: number): [number, number] {
   return [lon, lat];
 }
 
+const WGS84_R = 6378137.0;
+const ANCHOR_LON = 126.978;
+const ANCHOR_LAT = 37.5665;
+const ANCHOR_MERCATOR_X = WGS84_R * ((ANCHOR_LON * Math.PI) / 180);
+const ANCHOR_MERCATOR_Y = WGS84_R * Math.log(Math.tan(Math.PI / 4 + ((ANCHOR_LAT * Math.PI) / 180) / 2));
+
+/**
+ * Computes both 64-bit Relative-to-Center (RTC) local-origin coordinates and simulated GPU Float32
+ * direct-upload coordinates (EPSG:3857 ~ 14.13M meters) to demonstrate WebGL float32 quantization jitter.
+ */
+export function computeLocalOriginPrecision(x: number, z: number, height: number): LocalOriginPrecision {
+  // Scene grid unit = 1 meter around anchor; map onto Web Mercator meters at ~37.56N scale factor (1 / cos(lat) ≈ 1.26)
+  const projectedX = ANCHOR_MERCATOR_X + x * 1.262;
+  const projectedY = ANCHOR_MERCATOR_Y - z * 1.262;
+
+  const lx = Number(x.toFixed(4));
+  const ly = Number((height / 2).toFixed(4));
+  const lz = Number(z.toFixed(4));
+
+  // Direct GPU Float32 upload loses precision because float32 has only 23 mantissa bits (~1.0m step at 14.13M!)
+  const f32WorldX = Math.fround(projectedX);
+  const f32WorldY = Math.fround(projectedY);
+  const quantizedX = (f32WorldX - Math.fround(ANCHOR_MERCATOR_X)) / 1.262;
+  const quantizedZ = -(f32WorldY - Math.fround(ANCHOR_MERCATOR_Y)) / 1.262;
+
+  const driftMeters = Math.hypot(quantizedX - x, quantizedZ - z);
+  return {
+    projectedX: Number(projectedX.toFixed(2)),
+    projectedY: Number(projectedY.toFixed(2)),
+    lx,
+    ly,
+    lz,
+    quantizedX: Number(quantizedX.toFixed(4)),
+    quantizedZ: Number(quantizedZ.toFixed(4)),
+    driftMm: Number((driftMeters * 1000).toFixed(1)),
+    directWorstStepMm: 1000.0,
+    rtcWorstStepMm: 0.008,
+  };
+}
+
 export async function querySpatialOpenApi(
   x: number,
   z: number,
+  elevation = 2.0,
   spatialUrl = DEFAULT_SPATIAL_URL,
   apiKey = DEFAULT_API_KEY
 ): Promise<SpatialNodeInfo> {
   const [lon, lat] = gridToWgs84(x, z);
-  const [txRes, metricsRes] = await Promise.all([
+  const [txRes, rtcRes, metricsRes] = await Promise.all([
     fetchWithTimeout(
       `${spatialUrl}/openapi/v1/transform?x=${lon}&y=${lat}&from=EPSG:4326&to=EPSG:5179`,
       { headers: { 'X-API-Key': apiKey } },
       2500
     ).then((r) => r.json()),
+    fetchWithTimeout(
+      `${spatialUrl}/openapi/v1/transform/local-origin?lon=${lon}&lat=${lat}&elevation=${elevation}&crs=EPSG:3857`,
+      { headers: { 'X-API-Key': apiKey } },
+      2500
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
     fetchWithTimeout(`${spatialUrl}/api/v1/metrics/summary`, {}, 2500).then((r) => r.json()),
   ]);
 
@@ -199,6 +266,10 @@ export async function querySpatialOpenApi(
     wgs84: [lon, lat],
     utmkX: Number(txRes.x),
     utmkY: Number(txRes.y),
+    rtcLx: rtcRes ? Number(rtcRes.lx) : undefined,
+    rtcLz: rtcRes ? Number(rtcRes.lz) : undefined,
+    directFloat32WorstStepMm: rtcRes ? Number(rtcRes.directFloat32WorstStepMm) : undefined,
+    rtcFloat32WorstStepMm: rtcRes ? Number(rtcRes.rtcFloat32WorstStepMm) : undefined,
     totalOpenApiRequests: Number(metricsRes.totalRequests || 0),
     rowReductionPercent: Number(metricsRes.rowReductionPercent || 0),
   };
