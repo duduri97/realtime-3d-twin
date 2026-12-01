@@ -8,6 +8,13 @@ All notable changes to `realtime-3d-twin` will be documented in this file.
 
 - Published QA safety-zone overlay with release metadata, a local-only read proxy, and a labelled standalone sample.
 
+## [1.2.0] - 2026-12-01
+
+### Added
+- **4-Repo End-to-End Safety Zone Integration**: connects `spatial-data-qa` → `spatial-openapi-sdk` → 2D OpenLayers & 3D `ExtrudeGeometry` boundaries with live Point-in-Polygon breach counting.
+- **3D `ClippingPlane` Cross-Section Cutaway Slider** with complete WebGL geometry/material disposal (`disposeObjectGroup`).
+- Vendor bundle splitting (`three`, `openlayers`, `vendor` `manualChunks`) eliminating >500 kB build warnings.
+
 ## [1.1.0] - 2026-11-30
 
 ### Added

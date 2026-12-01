@@ -18,19 +18,19 @@ import { getLength } from 'ol/sphere';
 import { Circle as CircleStyle, Fill, Stroke, Style, Text as TextStyle } from 'ol/style';
 import type { EquipmentNode } from './sensorStream';
 import { gridToWgs84 } from './ecosystemClient';
-import { fetchQaSnapshot, qaIntegrationEnabled, sampleSnapshot, zoneFeatures } from './publishedLayer';
+import { zoneFeatures, type SafetyZoneSnapshot } from './publishedLayer';
 
 export type WmsMode = 'AUTO_8080' | 'GEOSERVER_8600' | 'OFFLINE_CANVAS';
-
-type QaLayerState =
-  | { status: 'loading' | 'unavailable' }
-  | { status: 'sample' | 'live'; versionId: string; revision: number; features: Feature[] };
 
 interface Map2DPanelProps {
   nodes: EquipmentNode[];
   revision: number;
   selected: EquipmentNode | null;
   spatialOnline: boolean;
+  safetyZones: SafetyZoneSnapshot;
+  showSafetyZones: boolean;
+  onToggleSafetyZones: (visible: boolean) => void;
+  onRefreshSafetyZones: () => void;
   onSelectNode: (node: EquipmentNode) => void;
 }
 
@@ -49,6 +49,10 @@ export function Map2DPanel({
   revision,
   selected,
   spatialOnline,
+  safetyZones,
+  showSafetyZones,
+  onToggleSafetyZones,
+  onRefreshSafetyZones,
   onSelectNode,
 }: Map2DPanelProps) {
   const mapElRef = useRef<HTMLDivElement | null>(null);
@@ -56,9 +60,10 @@ export function Map2DPanel({
   const baseOsmRef = useRef<TileLayer<OSM> | null>(null);
   const baseDarkRef = useRef<TileLayer<OSM> | null>(null);
   const wmsLayerRef = useRef<ImageLayer<ImageWMS | ImageCanvasSource> | null>(null);
+  const safetyZoneSourceRef = useRef<VectorSource>(new VectorSource());
+  const safetyZoneLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const equipSourceRef = useRef<VectorSource>(new VectorSource());
   const measureSourceRef = useRef<VectorSource>(new VectorSource());
-  const qaSourceRef = useRef<VectorSource>(new VectorSource());
   const drawRef = useRef<Draw | null>(null);
 
   const [baseStyle, setBaseStyle] = useState<'DARK' | 'OSM'>('DARK');
@@ -70,15 +75,6 @@ export function Map2DPanel({
   const [measuredText, setMeasuredText] = useState<string>('');
   const [cursorCoord, setCursorCoord] = useState<string>('126.97800, 37.56650');
   const [zoomLevel, setZoomLevel] = useState<number>(15);
-  const [qaRefresh, setQaRefresh] = useState(0);
-  const [qaLayer, setQaLayer] = useState<QaLayerState>(() => qaIntegrationEnabled
-    ? { status: 'loading' }
-    : {
-        status: 'sample',
-        versionId: sampleSnapshot.versionId,
-        revision: sampleSnapshot.revision,
-        features: zoneFeatures(sampleSnapshot),
-      });
 
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -89,7 +85,6 @@ export function Map2DPanel({
     }
   }, [spatialOnline]);
 
-  // Initialize OpenLayers 2D Map
   useEffect(() => {
     if (!mapElRef.current) return;
 
@@ -110,12 +105,20 @@ export function Map2DPanel({
       visible: wmsVisible,
     });
 
-    const qaLayer = new VectorLayer({
-      source: qaSourceRef.current,
-      style: new Style({
-        fill: new Fill({ color: 'rgba(250, 204, 21, 0.20)' }),
-        stroke: new Stroke({ color: '#facc15', width: 2.5, lineDash: [8, 5] }),
-      }),
+    const safetyZoneLayer = new VectorLayer({
+      source: safetyZoneSourceRef.current,
+      visible: showSafetyZones,
+      style: (feat) =>
+        new Style({
+          fill: new Fill({ color: 'rgba(16, 185, 129, 0.18)' }),
+          stroke: new Stroke({ color: '#10b981', width: 2.4, lineDash: [8, 5] }),
+          text: new TextStyle({
+            text: String(feat.get('name') || 'Safety Zone'),
+            fill: new Fill({ color: '#6ee7b7' }),
+            stroke: new Stroke({ color: '#020617', width: 3 }),
+            font: '600 11px sans-serif',
+          }),
+        }),
     });
 
     const equipLayer = new VectorLayer({
@@ -143,7 +146,7 @@ export function Map2DPanel({
 
     const map = new Map({
       target: mapElRef.current,
-      layers: [darkLayer, osmLayer, wmsLayer, qaLayer, equipLayer, measureLayer],
+      layers: [darkLayer, osmLayer, wmsLayer, safetyZoneLayer, equipLayer, measureLayer],
       view: new View({
         center: fromLonLat(SEOUL_ANCHOR),
         zoom: 15,
@@ -174,6 +177,7 @@ export function Map2DPanel({
     baseOsmRef.current = osmLayer;
     baseDarkRef.current = darkLayer;
     wmsLayerRef.current = wmsLayer;
+    safetyZoneLayerRef.current = safetyZoneLayer;
     mapRef.current = map;
 
     const resizeObserver = new ResizeObserver(() => map.updateSize());
@@ -186,42 +190,10 @@ export function Map2DPanel({
   }, []);
 
   useEffect(() => {
-    if (!qaIntegrationEnabled) return;
-    let current = true;
-
-    fetchQaSnapshot()
-      .then((snapshot) => {
-        if (current) {
-          setQaLayer({
-            status: 'live',
-            versionId: snapshot.versionId,
-            revision: snapshot.revision,
-            features: zoneFeatures(snapshot),
-          });
-        }
-      })
-      .catch(() => {
-        if (current) setQaLayer({ status: 'unavailable' });
-      });
-
-    return () => { current = false; };
-  }, [qaRefresh]);
-
-  useEffect(() => {
-    const source = qaSourceRef.current;
-    source.clear();
-    if (qaLayer.status === 'sample' || qaLayer.status === 'live') {
-      source.addFeatures(qaLayer.features);
-    }
-  }, [qaLayer]);
-
-  // Switch Base Map
-  useEffect(() => {
     baseDarkRef.current?.setVisible(baseStyle === 'DARK');
     baseOsmRef.current?.setVisible(baseStyle === 'OSM');
   }, [baseStyle]);
 
-  // Switch GeoServer WMS Source / Visibility / Opacity
   useEffect(() => {
     if (!wmsLayerRef.current) return;
     wmsLayerRef.current.setSource(createWmsSource(wmsMode));
@@ -235,7 +207,15 @@ export function Map2DPanel({
     wmsLayerRef.current?.setOpacity(wmsOpacity);
   }, [wmsOpacity]);
 
-  // Sync Equipment Sensor Points onto 2D Map (sampled + all WARN/ALARM + selected for fast 2D rendering)
+  useEffect(() => {
+    safetyZoneSourceRef.current.clear();
+    safetyZoneSourceRef.current.addFeatures(zoneFeatures(safetyZones));
+  }, [safetyZones]);
+
+  useEffect(() => {
+    safetyZoneLayerRef.current?.setVisible(showSafetyZones);
+  }, [showSafetyZones]);
+
   useEffect(() => {
     const src = equipSourceRef.current;
     src.clear();
@@ -278,7 +258,6 @@ export function Map2DPanel({
     src.addFeatures(feats);
   }, [nodes, revision, selected, equipVisible]);
 
-  // Pan 2D map when a node is selected from 3D or Alarm list
   useEffect(() => {
     if (!selected || !mapRef.current) return;
     const [lon, lat] = gridToWgs84(selected.x, selected.z);
@@ -288,7 +267,6 @@ export function Map2DPanel({
     });
   }, [selected]);
 
-  // Distance measurement tool
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -332,12 +310,12 @@ export function Map2DPanel({
   return (
     <div className="map2d-wrap">
       <div className="map2d-toolbar">
-        <select value={baseStyle} onChange={(e) => setBaseStyle(e.target.value as 'DARK' | 'OSM')}>
+        <select aria-label="배경지도 선택" value={baseStyle} onChange={(e) => setBaseStyle(e.target.value as 'DARK' | 'OSM')}>
           <option value="DARK">배경: Dark 관제지도</option>
           <option value="OSM">배경: OSM 일반지도</option>
         </select>
 
-        <select value={wmsMode} onChange={(e) => setWmsMode(e.target.value as WmsMode)}>
+        <select aria-label="WMS 서버 소스 선택" value={wmsMode} onChange={(e) => setWmsMode(e.target.value as WmsMode)}>
           <option value="AUTO_8080">WMS: Built-in (:8080/geoserver/spatial/wms)</option>
           <option value="GEOSERVER_8600">WMS: Docker GeoServer (:8600/geoserver/spatial/wms)</option>
           <option value="OFFLINE_CANVAS">WMS: Offline 래스터 시뮬레이터</option>
@@ -365,39 +343,30 @@ export function Map2DPanel({
           센서 피처
         </label>
 
-        <button className="mini-btn" onClick={resetExtent}>초기 영역</button>
+        <label className="chk">
+          <input
+            type="checkbox"
+            checked={showSafetyZones}
+            onChange={(e) => onToggleSafetyZones(e.target.checked)}
+          />
+          QA 안전구역 ({safetyZones.sourceLabel})
+        </label>
+
+        <button type="button" className="mini-btn" onClick={onRefreshSafetyZones}>
+          안전구역 동기화
+        </button>
+
+        <button type="button" className="mini-btn" onClick={resetExtent}>초기 영역</button>
         <button
+          type="button"
           className={`mini-btn ${measuring ? 'active-btn' : ''}`}
           onClick={() => setMeasuring((m) => !m)}
         >
           {measuring ? '거리측정 종료' : '거리 측정'}
         </button>
         {measuredText && (
-          <button className="mini-btn" onClick={clearMeasure}>
+          <button type="button" className="mini-btn" onClick={clearMeasure}>
             측정값: {measuredText} (초기화)
-          </button>
-        )}
-      </div>
-
-      <div className="map2d-toolbar qa-layer-toolbar">
-        <span className="qa-layer-status" role="status">
-          안전구역 · {qaLayer.status === 'sample' && '샘플 v1'}
-          {qaLayer.status === 'live' && (
-            <>리비전 {qaLayer.revision} · <code>{qaLayer.versionId}</code></>
-          )}
-          {qaLayer.status === 'loading' && '불러오는 중'}
-          {qaLayer.status === 'unavailable' && '연동 불가'}
-        </span>
-        {qaIntegrationEnabled && (
-          <button
-            className="mini-btn"
-            disabled={qaLayer.status === 'loading'}
-            onClick={() => {
-              setQaLayer({ status: 'loading' });
-              setQaRefresh((refresh) => refresh + 1);
-            }}
-          >
-            안전구역 새로고침
           </button>
         )}
       </div>
@@ -442,7 +411,6 @@ function createWmsSource(mode: WmsMode): ImageWMS | ImageCanvasSource {
     });
   }
 
-  // Offline Canvas WMS simulator for GitHub Pages standalone preview
   return new ImageCanvasSource({
     canvasFunction: (extent, _resolution, pixelRatio, size) => {
       const canvas = document.createElement('canvas');
@@ -459,7 +427,6 @@ function createWmsSource(mode: WmsMode): ImageWMS | ImageCanvasSource {
         return [px, py];
       };
 
-      // Draw WMS Cleanroom Sensor Zone polygon
       const [zx1, zy1] = toPx(126.971, 37.572);
       const [zx2, zy2] = toPx(126.985, 37.561);
       const rx = Math.min(zx1, zx2);

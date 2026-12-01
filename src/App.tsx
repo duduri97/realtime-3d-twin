@@ -19,12 +19,22 @@ import {
   type SpatialNodeInfo,
   type SqlHistoryInfo,
 } from './ecosystemClient';
+import {
+  isPointInSafetyZones,
+  loadActiveSafetyZones,
+  sampleSnapshot,
+  type SafetyZoneSnapshot,
+} from './publishedLayer';
 
 export default function App() {
   const [equipCount, setEquipCount] = useState(1600);
   const [viewMode, setViewMode] = useState<'3D' | '2D' | 'SPLIT' | 'MONITOR'>('SPLIT');
   const [useInstancing, setUseInstancing] = useState(true);
   const [streaming, setStreaming] = useState(true);
+  const [clippingX, setClippingX] = useState(65);
+  const [showSafetyZones, setShowSafetyZones] = useState(true);
+  const [safetyZones, setSafetyZones] = useState<SafetyZoneSnapshot>(sampleSnapshot);
+
   const [revision, setRevision] = useState(0);
   const [alarms, setAlarms] = useState<AlarmEvent[]>([]);
   const [selected, setSelected] = useState<EquipmentNode | null>(null);
@@ -42,11 +52,17 @@ export default function App() {
 
   const nodes = useMemo(() => createEquipmentGrid(equipCount), [equipCount]);
 
+  const syncSafetyZones = useCallback(async (spatialOnlineFlag: boolean) => {
+    const snap = await loadActiveSafetyZones(spatialOnlineFlag);
+    setSafetyZones(snap);
+  }, []);
+
   const refreshConnections = useCallback(async () => {
     const state = await probeBackends();
     setConn(state);
+    await syncSafetyZones(state.spatialOnline);
     return state;
-  }, []);
+  }, [syncSafetyZones]);
 
   useEffect(() => {
     refreshConnections();
@@ -114,25 +130,33 @@ export default function App() {
   const counts = useMemo(() => {
     let warn = 0;
     let alarm = 0;
+    let zoneBreaches = 0;
     for (const n of nodes) {
       if (n.status === 'WARN') warn++;
       else if (n.status === 'ALARM') alarm++;
+
+      if (n.status !== 'NORMAL') {
+        const [lon, lat] = gridToWgs84(n.x, n.z);
+        if (isPointInSafetyZones(lon, lat, safetyZones)) {
+          zoneBreaches++;
+        }
+      }
     }
-    return { normal: nodes.length - warn - alarm, warn, alarm };
-  }, [nodes, revision]);
+    return { normal: nodes.length - warn - alarm, warn, alarm, zoneBreaches };
+  }, [nodes, revision, safetyZones]);
 
   return (
     <div className="layout">
       <aside className="sidebar">
         <header>
           <h1>Realtime 3D Digital Twin</h1>
-          <p className="sub">Dual-Mode Ecosystem · Three.js InstancedMesh</p>
+          <p className="sub">4-Repo Ecosystem · InstancedMesh &amp; ClippingPlane</p>
         </header>
 
         <section className="card">
           <div className="row-between">
-            <h2>백엔드 생태계 연동 상태</h2>
-            <button className="mini-btn" onClick={refreshConnections}>재연결 확인</button>
+            <h2>4-Repo 생태계 연동 상태</h2>
+            <button type="button" className="mini-btn" onClick={refreshConnections}>재연결 확인</button>
           </div>
           <div className="eco-list">
             <div className="eco-item">
@@ -147,11 +171,15 @@ export default function App() {
                 {conn.sqlLabOnline ? `CONNECTED (${conn.seededRows.toLocaleString()} rows)` : 'STANDALONE'}
               </strong>
             </div>
+            <div className="eco-item">
+              <span>spatial-data-qa 안전구역</span>
+              <strong className="ok">{safetyZones.sourceLabel}</strong>
+            </div>
           </div>
         </section>
 
         <section className="card">
-          <h2>렌더링 성능 HUD</h2>
+          <h2>렌더링 &amp; 3D 단면 절토 제어</h2>
           <div className="kpi-grid">
             <div className="kpi">
               <span>FPS</span>
@@ -168,8 +196,10 @@ export default function App() {
               <strong>{equipCount.toLocaleString()}</strong>
             </div>
             <div className="kpi">
-              <span>Triangles</span>
-              <strong>{metrics.triangles.toLocaleString()}</strong>
+              <span>안전구역 내 이상</span>
+              <strong className={counts.zoneBreaches > 0 ? 'danger' : 'ok'}>
+                {counts.zoneBreaches}대
+              </strong>
             </div>
           </div>
 
@@ -195,7 +225,18 @@ export default function App() {
                 <option value={2500}>2,500대</option>
               </select>
             </label>
-            <button onClick={() => setStreaming((s) => !s)}>
+            <label>
+              3D 단면 절토 (ClippingPlane X: {clippingX >= 60 ? '전체 표시' : `${clippingX}m`})
+              <input
+                type="range"
+                min={-46}
+                max={65}
+                step={1}
+                value={clippingX}
+                onChange={(e) => setClippingX(Number(e.target.value))}
+              />
+            </label>
+            <button type="button" onClick={() => setStreaming((s) => !s)}>
               {streaming ? '센서 스트림 일시정지' : '센서 스트림 재개'}
             </button>
           </div>
@@ -213,7 +254,14 @@ export default function App() {
             <div className="selected-box">
               <strong>{selected.id}</strong> ({selected.bay}) — {selected.status}
               <div>온도: {selected.temperature}°C · 진동: {selected.vibration} mm/s</div>
-              <div>WGS84: {gridToWgs84(selected.x, selected.z).join(', ')}</div>
+              <div>
+                WGS84: {gridToWgs84(selected.x, selected.z).join(', ')} ·{' '}
+                <strong>
+                  {isPointInSafetyZones(...gridToWgs84(selected.x, selected.z), safetyZones)
+                    ? '안전구역 내부'
+                    : '일반 구역'}
+                </strong>
+              </div>
 
               {spatialInfo && (
                 <div className="sub-box">
@@ -229,10 +277,10 @@ export default function App() {
                   <div>Full Scan {sqlInfo.beforeMs}ms → Index {sqlInfo.afterMs}ms ({sqlInfo.speedupFactor}x)</div>
                   <div>누적 알람 ACK: <strong>{sqlInfo.ackCount}회</strong></div>
                   <div className="ack-row">
-                    <button disabled={ackBusy} onClick={() => handleConcurrentAck('PESSIMISTIC')}>
+                    <button type="button" disabled={ackBusy} onClick={() => handleConcurrentAck('PESSIMISTIC')}>
                       비관적 락 8건 동시 ACK
                     </button>
-                    <button disabled={ackBusy} onClick={() => handleConcurrentAck('OPTIMISTIC')}>
+                    <button type="button" disabled={ackBusy} onClick={() => handleConcurrentAck('OPTIMISTIC')}>
                       낙관적 락 8건 동시 ACK
                     </button>
                   </div>
@@ -269,6 +317,7 @@ export default function App() {
       <main className="viewport">
         <div className="view-mode-bar">
           <button
+            type="button"
             className={viewMode === 'SPLIT' ? 'mode-btn active' : 'mode-btn'}
             onClick={() => {
               setViewMode('SPLIT');
@@ -278,6 +327,7 @@ export default function App() {
             2D WMS · 3D 트윈 분할 연동
           </button>
           <button
+            type="button"
             className={viewMode === '3D' ? 'mode-btn active' : 'mode-btn'}
             onClick={() => {
               setViewMode('3D');
@@ -287,6 +337,7 @@ export default function App() {
             3D 디지털 트윈 (Three.js)
           </button>
           <button
+            type="button"
             className={viewMode === '2D' ? 'mode-btn active' : 'mode-btn'}
             onClick={() => {
               setViewMode('2D');
@@ -296,6 +347,7 @@ export default function App() {
             2D 이미지 지도 (OpenLayers · GeoServer WMS)
           </button>
           <button
+            type="button"
             className={viewMode === 'MONITOR' ? 'mode-btn active' : 'mode-btn'}
             onClick={() => {
               setViewMode('MONITOR');
@@ -320,6 +372,10 @@ export default function App() {
                   revision={revision}
                   selected={selected}
                   spatialOnline={conn.spatialOnline}
+                  safetyZones={safetyZones}
+                  showSafetyZones={showSafetyZones}
+                  onToggleSafetyZones={setShowSafetyZones}
+                  onRefreshSafetyZones={() => syncSafetyZones(conn.spatialOnline)}
                   onSelectNode={inspectNodeAcrossEcosystem}
                 />
               </div>
@@ -331,6 +387,9 @@ export default function App() {
                   useInstancing={useInstancing}
                   revision={revision}
                   focusIndex={focusIndex}
+                  safetyZones={safetyZones}
+                  showSafetyZones={showSafetyZones}
+                  clippingX={clippingX}
                   onSelectNode={inspectNodeAcrossEcosystem}
                   onMetrics={setMetrics}
                 />

@@ -248,7 +248,7 @@ export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline }: ActivityMo
               onChange={(e) => setKeyword(e.target.value)}
             />
 
-            <button className="mini-btn" onClick={handleExportCsv}>
+            <button type="button" className="mini-btn" onClick={handleExportCsv}>
               CSV 내보내기 (수식인젝션 방어)
             </button>
           </div>
@@ -316,7 +316,7 @@ export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline }: ActivityMo
                 <option value={20000}>일일 원본 20,000건</option>
                 <option value={50000}>일일 원본 50,000건</option>
               </select>
-              <button disabled={simBusy} onClick={handleRunPruning}>
+              <button type="button" disabled={simBusy} onClick={handleRunPruning}>
                 {simBusy ? '아카이브·프루닝 실행 중...' : '적재 → 롤업 → 프루닝 실행'}
               </button>
             </div>

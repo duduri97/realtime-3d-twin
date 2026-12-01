@@ -4,6 +4,18 @@ import react from '@vitejs/plugin-react';
 export default defineConfig(({ command, mode }) => ({
   plugins: [react()],
   base: './',
+  build: {
+    chunkSizeWarningLimit: 800,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+          openlayers: ['ol'],
+          vendor: ['react', 'react-dom'],
+        },
+      },
+    },
+  },
   server: command === 'serve' && mode === 'qa' ? {
     proxy: {
       '^/__qa/active$': {

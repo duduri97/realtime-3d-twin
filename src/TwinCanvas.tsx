@@ -2,6 +2,11 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { EquipmentNode, EquipStatus } from './sensorStream';
+import {
+  extractPolygonRingsLonLat,
+  wgs84ToGrid,
+  type SafetyZoneSnapshot,
+} from './publishedLayer';
 
 export interface RenderMetrics {
   fps: number;
@@ -14,6 +19,9 @@ interface TwinCanvasProps {
   useInstancing: boolean;
   revision: number;
   focusIndex: number | null;
+  safetyZones: SafetyZoneSnapshot;
+  showSafetyZones: boolean;
+  clippingX: number;
   onSelectNode: (node: EquipmentNode) => void;
   onMetrics: (metrics: RenderMetrics) => void;
 }
@@ -29,12 +37,18 @@ export function TwinCanvas({
   useInstancing,
   revision,
   focusIndex,
+  safetyZones,
+  showSafetyZones,
+  clippingX,
   onSelectNode,
   onMetrics,
 }: TwinCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
   const instancedRef = useRef<THREE.InstancedMesh | null>(null);
   const standardMeshesRef = useRef<THREE.Mesh[]>([]);
+  const zoneGroupRef = useRef<THREE.Group | null>(null);
+  const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(-1, 0, 0), 65));
   const cameraTargetRef = useRef<{ pos: THREE.Vector3; look: THREE.Vector3 } | null>(null);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -46,16 +60,18 @@ export function TwinCanvas({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#020617');
     scene.fog = new THREE.FogExp2('#020617', 0.0065);
+    sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(
       50,
-      container.clientWidth / container.clientHeight,
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
       500
     );
     camera.position.set(45, 42, 55);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.localClippingEnabled = true;
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     container.appendChild(renderer.domElement);
@@ -73,14 +89,23 @@ export function TwinCanvas({
     const grid = new THREE.GridHelper(180, 60, '#1e293b', '#0f172a');
     scene.add(grid);
 
+    const zoneGroup = new THREE.Group();
+    scene.add(zoneGroup);
+    zoneGroupRef.current = zoneGroup;
+
     const geometry = new THREE.BoxGeometry(1.5, 1, 1.5);
     const dummy = new THREE.Object3D();
+    const activeClipPlanes = [clipPlaneRef.current];
 
     instancedRef.current = null;
     standardMeshesRef.current = [];
 
     if (useInstancing) {
-      const material = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.3 });
+      const material = new THREE.MeshStandardMaterial({
+        roughness: 0.35,
+        metalness: 0.3,
+        clippingPlanes: activeClipPlanes,
+      });
       const instanced = new THREE.InstancedMesh(geometry, material, nodes.length);
       nodes.forEach((n, idx) => {
         dummy.position.set(n.x, n.height / 2, n.z);
@@ -100,6 +125,7 @@ export function TwinCanvas({
           color: STATUS_COLOR[n.status],
           roughness: 0.35,
           metalness: 0.3,
+          clippingPlanes: activeClipPlanes,
         });
         const mesh = new THREE.Mesh(geometry, mat);
         mesh.position.set(n.x, n.height / 2, n.z);
@@ -180,12 +206,67 @@ export function TwinCanvas({
       resizeObserver.disconnect();
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      disposeObjectGroup(zoneGroup);
+      if (instancedRef.current) {
+        (instancedRef.current.material as THREE.Material).dispose();
+        instancedRef.current.dispose();
+      }
+      for (const m of standardMeshesRef.current) {
+        (m.material as THREE.Material).dispose();
+      }
+      grid.geometry.dispose();
+      if (Array.isArray(grid.material)) {
+        grid.material.forEach((m) => m.dispose());
+      } else {
+        (grid.material as THREE.Material).dispose();
+      }
       controls.dispose();
       geometry.dispose();
       renderer.dispose();
-      container.removeChild(renderer.domElement);
+      if (container.contains(renderer.domElement)) {
+        container.removeChild(renderer.domElement);
+      }
     };
   }, [nodes.length, useInstancing]);
+
+  // Update 3D cross-section clipping plane position dynamically
+  useEffect(() => {
+    clipPlaneRef.current.constant = clippingX;
+  }, [clippingX]);
+
+  // Render published QA Safety Zone polygons as 3D extruded translucent boundaries in local-origin scene
+  useEffect(() => {
+    const group = zoneGroupRef.current;
+    if (!group) return;
+    disposeObjectGroup(group);
+    if (!showSafetyZones) return;
+
+    const zones = extractPolygonRingsLonLat(safetyZones);
+    for (const z of zones) {
+      const pts2d = z.ring.map(([lon, lat]) => wgs84ToGrid(lon, lat));
+      const shape = new THREE.Shape();
+      pts2d.forEach(([gx, gz], idx) => {
+        if (idx === 0) shape.moveTo(gx, -gz);
+        else shape.lineTo(gx, -gz);
+      });
+
+      const extrudeGeom = new THREE.ExtrudeGeometry(shape, { depth: 3.2, bevelEnabled: false });
+      extrudeGeom.rotateX(-Math.PI / 2);
+      const zoneMat = new THREE.MeshBasicMaterial({
+        color: '#10b981',
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      group.add(new THREE.Mesh(extrudeGeom, zoneMat));
+
+      const borderPts = pts2d.map(([gx, gz]) => new THREE.Vector3(gx, 3.25, gz));
+      const lineGeom = new THREE.BufferGeometry().setFromPoints(borderPts);
+      const lineMat = new THREE.LineBasicMaterial({ color: '#34d399' });
+      group.add(new THREE.Line(lineGeom, lineMat));
+    }
+  }, [safetyZones, showSafetyZones, nodes.length, useInstancing]);
 
   // Sync updated colors without rebuilding scene
   useEffect(() => {
@@ -204,7 +285,6 @@ export function TwinCanvas({
     }
   }, [revision, nodes]);
 
-  // Smooth camera focus on selected alarm/equipment
   useEffect(() => {
     if (focusIndex === null || !nodes[focusIndex]) return;
     const n = nodes[focusIndex];
@@ -215,4 +295,21 @@ export function TwinCanvas({
   }, [focusIndex, nodes]);
 
   return <div ref={containerRef} className="canvas-host" />;
+}
+
+function disposeObjectGroup(group: THREE.Group): void {
+  for (const child of [...group.children]) {
+    group.remove(child);
+    if ('geometry' in child && child.geometry instanceof THREE.BufferGeometry) {
+      child.geometry.dispose();
+    }
+    if ('material' in child) {
+      const mat = (child as THREE.Mesh | THREE.Line).material;
+      if (Array.isArray(mat)) {
+        mat.forEach((m) => m.dispose());
+      } else if (mat instanceof THREE.Material) {
+        mat.dispose();
+      }
+    }
+  }
 }
