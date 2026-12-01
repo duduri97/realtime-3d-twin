@@ -2,6 +2,12 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
+## [1.4.0] - 2026-12-01
+
+### Added
+- **`Vitest` Automated Unit Test Suite** (`src/__tests__/spatialAndPrecision.test.ts` & CI gate in `deploy.yml`): verifies `gridToWgs84` ↔ `wgs84ToGrid` round-trip, Ray-Casting Point-in-Polygon filtering, IEEE-754 `Float32` quantization drift vs `RTC` local-origin precision, CSV formula-injection neutralization, and Dual-Mode standalone fallback.
+- Live visual preview screenshots (`docs/preview-v140-split.png`, `docs/preview-v140-monitor.png`) and `1.4.0` package metadata alignment.
+
 ## [1.3.0] - 2026-12-01
 
 ### Added

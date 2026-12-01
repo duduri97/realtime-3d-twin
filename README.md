@@ -7,6 +7,8 @@
 **OpenLayers 2D 이미지·벡터 지도(GeoServer WMS) + Three.js `InstancedMesh` 3D 디지털 트윈 통합 관제 뷰어**입니다.  
 단독 시뮬레이션(**Standalone**)은 물론, 로컬 백엔드 3종(`spatial-openapi-sdk`, `sql-tuning-lab`, `spatial-data-qa`) 및 GeoServer와 자동으로 연결되는 **Dual-Mode 4-Repo 아키텍처**로 설계되었습니다.
 
+![2D OpenLayers 공간필터 · 3D 디지털 트윈 분할 연동 프리뷰](docs/preview-v140-split.png)
+
 ## 주요 기능
 
 1. **2D 다각형·반경 드로잉 → 3D 설비 실시간 공간 필터링 (`v1.3.0`)**

@@ -486,16 +486,16 @@ export async function runArchivePruningSimulation(
   };
 }
 
+export function sanitizeCsvCell(val: string | number): string {
+  const str = String(val ?? '');
+  const safe = /^[=+\-@\t\r\n]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 /**
  * Exports forensic events to UTF-8 BOM CSV while neutralizing spreadsheet formula injection (=, +, -, @, \t, \r).
  */
 export function exportForensicEventsCsv(events: ForensicEventItem[]): void {
-  const sanitizeCell = (val: string | number): string => {
-    const str = String(val ?? '');
-    const safe = /^[=+\-@\t\r\n]/.test(str) ? `'${str}` : str;
-    return `"${safe.replace(/"/g, '""')}"`;
-  };
-
   const headers = [
     'RequestId',
     'Timestamp',
@@ -525,7 +525,7 @@ export function exportForensicEventsCsv(events: ForensicEventItem[]): void {
         e.httpStatus,
         e.durationMs,
       ]
-        .map(sanitizeCell)
+        .map(sanitizeCsvCell)
         .join(',')
     ),
   ];

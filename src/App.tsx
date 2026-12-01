@@ -194,7 +194,7 @@ export default function App() {
       <aside className="sidebar">
         <header>
           <h1>Realtime 3D Digital Twin</h1>
-          <p className="sub">4-Repo v1.3 · 2D→3D Spatial Filter &amp; RTC Precision</p>
+          <p className="sub">4-Repo v1.4 · 2D→3D Spatial Filter &amp; RTC Precision</p>
         </header>
 
         <section className="card">
