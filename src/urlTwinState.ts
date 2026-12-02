@@ -17,6 +17,8 @@ export interface RestoredTwinUrlState {
   spatialFilter?: SpatialFilterPolygon | null;
   precisionMode?: PrecisionMode;
   clippingX?: number;
+  replayMode?: boolean;
+  replayTick?: number;
 }
 
 export function parseTwinUrlHash(hash: string): RestoredTwinUrlState {
@@ -55,6 +57,16 @@ export function parseTwinUrlHash(hash: string): RestoredTwinUrlState {
   if (preset === 'monitor') {
     return {
       viewMode: 'MONITOR',
+      replayMode: false,
+    };
+  }
+  if (preset === 'replay') {
+    return {
+      viewMode: 'SPLIT',
+      sectionLine: null,
+      spatialFilter: null,
+      replayMode: true,
+      replayTick: 34,
     };
   }
 

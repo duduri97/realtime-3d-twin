@@ -539,7 +539,52 @@ input[type="range"] {
 .inline-slider input[type="range"] { width: 82px; }
 .subsurface-kpis { display: flex; flex-wrap: wrap; gap: 7px; }
 .chip-danger { background: rgba(239, 68, 68, 0.16) !important; color: #fecaca !important; border: 1px solid rgba(239, 68, 68, 0.5) !important; }
+.chip-warn { background: rgba(245, 158, 11, 0.16) !important; color: #fde68a !important; border: 1px solid rgba(245, 158, 11, 0.5) !important; }
 .chip-ok { background: rgba(5, 150, 105, 0.16) !important; color: #a7f3d0 !important; border: 1px solid rgba(16, 185, 129, 0.45) !important; }
+
+/* 60-Tick Incident Replay Timeline Dock (v1.7.0) */
+.replay-dock {
+  background: linear-gradient(180deg, #101b33, #080f1d);
+  border-top: 1px solid rgba(245, 158, 11, 0.36);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  box-shadow: 0 -8px 24px rgba(2, 6, 23, 0.55);
+}
+.replay-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.replay-title-group { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 0.8rem; color: #f8fafc; }
+.replay-eyebrow { background: rgba(245, 158, 11, 0.2) !important; color: #fde68a !important; border-color: rgba(245, 158, 11, 0.45) !important; }
+.replay-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.replay-sparkline {
+  display: grid;
+  grid-template-columns: repeat(61, 1fr);
+  align-items: end;
+  gap: 2px;
+  height: 36px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(5, 10, 20, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+.replay-bar {
+  background: #1e293b;
+  border-radius: 2px 2px 0 0;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.replay-bar.active { background: #38bdf8; }
+.replay-bar.active.peak { background: #fb7185; }
+.replay-slider-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
 
 .parallel-hazard-banner {
   display: flex;

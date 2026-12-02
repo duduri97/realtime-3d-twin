@@ -5,10 +5,13 @@ import View from 'ol/View';
 import TileLayer from 'ol/layer/Tile';
 import ImageLayer from 'ol/layer/Image';
 import VectorLayer from 'ol/layer/Vector';
+import VectorTileLayer from 'ol/layer/VectorTile';
 import OSM from 'ol/source/OSM';
 import ImageWMS from 'ol/source/ImageWMS';
 import ImageCanvasSource from 'ol/source/ImageCanvas';
 import VectorSource from 'ol/source/Vector';
+import VectorTileSource from 'ol/source/VectorTile';
+import MVT from 'ol/format/MVT';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import LineString from 'ol/geom/LineString';
@@ -34,7 +37,7 @@ import {
   type SectionLine,
 } from './subsurfaceSection';
 
-export type WmsMode = 'AUTO_8080' | 'GEOSERVER_8600' | 'OFFLINE_CANVAS';
+export type WmsMode = 'AUTO_8080' | 'MVT_VECTOR_8080' | 'GEOSERVER_8600' | 'OFFLINE_CANVAS';
 type DrawMode = 'NONE' | 'MEASURE' | 'FILTER_POLYGON' | 'FILTER_RADIUS' | 'SECTION_LINE';
 
 interface Map2DPanelProps {
@@ -91,6 +94,7 @@ export function Map2DPanel({
   const baseOsmRef = useRef<TileLayer<OSM> | null>(null);
   const baseDarkRef = useRef<TileLayer<OSM> | null>(null);
   const wmsLayerRef = useRef<ImageLayer<ImageWMS | ImageCanvasSource> | null>(null);
+  const mvtLayerRef = useRef<VectorTileLayer | null>(null);
   const safetyZoneSourceRef = useRef<VectorSource>(new VectorSource());
   const safetyZoneLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   const corridorSourceRef = useRef<VectorSource>(new VectorSource());
@@ -140,7 +144,34 @@ export function Map2DPanel({
     const wmsLayer = new ImageLayer({
       source: createWmsSource(wmsMode),
       opacity: wmsOpacity,
-      visible: wmsVisible,
+      visible: wmsVisible && wmsMode !== 'MVT_VECTOR_8080',
+    });
+
+    const mvtLayer = new VectorTileLayer({
+      source: new VectorTileSource({
+        format: new MVT(),
+        url: 'http://localhost:8080/tiles/v1/{z}/{x}/{y}.mvt',
+      }),
+      opacity: wmsOpacity,
+      visible: wmsVisible && wmsMode === 'MVT_VECTOR_8080',
+      style: (feat) => {
+        const layerName = String(feat.get('layer') || '');
+        if (layerName === 'subsurface_corridors') {
+          return new Style({
+            stroke: new Stroke({
+              color: String(feat.get('colorHex') || '#38bdf8'),
+              width: 2.8,
+            }),
+          });
+        }
+        return new Style({
+          image: new CircleStyle({
+            radius: 6,
+            fill: new Fill({ color: '#34d399' }),
+            stroke: new Stroke({ color: '#020617', width: 1.5 }),
+          }),
+        });
+      },
     });
 
     const safetyZoneLayer = new VectorLayer({
@@ -256,7 +287,7 @@ export function Map2DPanel({
 
     const map = new Map({
       target: mapElRef.current,
-      layers: [darkLayer, osmLayer, wmsLayer, corridorLayer, safetyZoneLayer, filterLayer, equipLayer, sectionLayer, measureLayer],
+      layers: [darkLayer, osmLayer, wmsLayer, mvtLayer, corridorLayer, safetyZoneLayer, filterLayer, equipLayer, sectionLayer, measureLayer],
       view: new View({
         center: fromLonLat(SEOUL_ANCHOR),
         zoom: 15,
@@ -287,6 +318,7 @@ export function Map2DPanel({
     baseOsmRef.current = osmLayer;
     baseDarkRef.current = darkLayer;
     wmsLayerRef.current = wmsLayer;
+    mvtLayerRef.current = mvtLayer;
     safetyZoneLayerRef.current = safetyZoneLayer;
     mapRef.current = map;
 
@@ -306,15 +338,16 @@ export function Map2DPanel({
 
   useEffect(() => {
     if (!wmsLayerRef.current) return;
-    wmsLayerRef.current.setSource(createWmsSource(wmsMode));
-  }, [wmsMode]);
-
-  useEffect(() => {
-    wmsLayerRef.current?.setVisible(wmsVisible);
-  }, [wmsVisible]);
+    if (wmsMode !== 'MVT_VECTOR_8080') {
+      wmsLayerRef.current.setSource(createWmsSource(wmsMode));
+    }
+    wmsLayerRef.current.setVisible(wmsVisible && wmsMode !== 'MVT_VECTOR_8080');
+    mvtLayerRef.current?.setVisible(wmsVisible && wmsMode === 'MVT_VECTOR_8080');
+  }, [wmsMode, wmsVisible]);
 
   useEffect(() => {
     wmsLayerRef.current?.setOpacity(wmsOpacity);
+    mvtLayerRef.current?.setOpacity(wmsOpacity);
   }, [wmsOpacity]);
 
   useEffect(() => {
@@ -595,8 +628,9 @@ export function Map2DPanel({
           </select>
 
           <select aria-label="WMS 서버 소스 선택" value={wmsMode} onChange={(e) => setWmsMode(e.target.value as WmsMode)}>
-            <option value="AUTO_8080">WMS :8080 (Built-in)</option>
-            <option value="GEOSERVER_8600">WMS :8600 (GeoServer)</option>
+            <option value="AUTO_8080">WMS PNG (:8080 Built-in)</option>
+            <option value="MVT_VECTOR_8080">Vector Tile MVT .pbf (:8080 · -90% 대역폭)</option>
+            <option value="GEOSERVER_8600">WMS PNG (:8600 GeoServer)</option>
             <option value="OFFLINE_CANVAS">WMS Offline 래스터</option>
           </select>
 

@@ -40,6 +40,12 @@ import {
   type SectionLine,
 } from './subsurfaceSection';
 import { SubsurfaceSectionPanel } from './SubsurfaceSectionPanel';
+import { IncidentReplayDock } from './IncidentReplayDock';
+import {
+  REPLAY_MAX_TICK,
+  applyReplayTick,
+  type ReplayTickSummary,
+} from './incidentReplay';
 import {
   buildTwinPermalinkHash,
   parseTwinUrlHash,
@@ -78,6 +84,21 @@ export default function App() {
     initialUrlState.showSubsurface3D ?? Boolean(initialUrlState.sectionLine)
   );
   const [sectionReport, setSectionReport] = useState<CrossSectionReport | null>(null);
+  const [replayMode, setReplayMode] = useState(initialUrlState.replayMode ?? false);
+  const [replayTick, setReplayTick] = useState(initialUrlState.replayTick ?? 34);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySummary, setReplaySummary] = useState<ReplayTickSummary>({
+    tick: 34,
+    timeLabel: 'T-26s',
+    phaseLabel: '임계 열폭주 경보 피크',
+    phaseTone: 'danger',
+    radiusMeters: 29.5,
+    warnCount: 0,
+    alarmCount: 0,
+  });
+  const [workerActive, setWorkerActive] = useState(false);
+  const [sseLive, setSseLive] = useState(false);
+  const [sseEvents, setSseEvents] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const [revision, setRevision] = useState(0);
@@ -110,6 +131,8 @@ export default function App() {
       if (next.spatialFilter !== undefined) setSpatialFilter(next.spatialFilter);
       if (next.precisionMode !== undefined) setPrecisionMode(next.precisionMode);
       if (next.clippingX !== undefined) setClippingX(next.clippingX);
+      if (next.replayMode !== undefined) setReplayMode(next.replayMode);
+      if (next.replayTick !== undefined) setReplayTick(next.replayTick);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => {
@@ -169,7 +192,7 @@ export default function App() {
   );
 
   const applyPresetScenario = useCallback(
-    (preset: 'subsurface' | 'parallel' | 'filter' | 'monitor') => {
+    (preset: 'subsurface' | 'parallel' | 'filter' | 'monitor' | 'replay') => {
       const parsed = parseTwinUrlHash(`#preset=${preset}`);
       if (parsed.viewMode !== undefined) setViewMode(parsed.viewMode);
       if (parsed.sectionLine !== undefined) setSectionLine(parsed.sectionLine);
@@ -177,6 +200,9 @@ export default function App() {
       if (parsed.trenchHalfWidth !== undefined) setTrenchHalfWidth(parsed.trenchHalfWidth);
       if (parsed.showSubsurface3D !== undefined) setShowSubsurface3D(parsed.showSubsurface3D);
       if (parsed.spatialFilter !== undefined) setSpatialFilter(parsed.spatialFilter);
+      setReplayMode(Boolean(parsed.replayMode));
+      if (parsed.replayTick !== undefined) setReplayTick(parsed.replayTick);
+      setReplayPlaying(preset === 'replay');
       if (typeof window !== 'undefined') {
         window.history.replaceState(null, '', `#preset=${preset}`);
       }
@@ -304,10 +330,101 @@ export default function App() {
     }
   };
 
+  // Live zero-polling SSE subscription when spatial-openapi-sdk (:8080) is online
   useEffect(() => {
-    if (!streaming) return;
+    if (!conn.spatialOnline || typeof EventSource === 'undefined') {
+      setSseLive(false);
+      return;
+    }
+    const es = new EventSource('http://localhost:8080/api/v1/stream/events');
+    const onEvent = () => setSseEvents((c) => c + 1);
+    es.onopen = () => setSseLive(true);
+    es.onerror = () => setSseLive(false);
+    es.addEventListener('HEARTBEAT', () => setSseLive(true));
+    es.addEventListener('SYSTEM_READY', onEvent);
+    es.addEventListener('SECURITY_ALERT', onEvent);
+    es.addEventListener('CACHE_INVALIDATE', onEvent);
+    es.onmessage = onEvent;
+    return () => {
+      es.close();
+      setSseLive(false);
+    };
+  }, [conn.spatialOnline]);
+
+  // 60-tick Incident Replay scrubber synchronization
+  useEffect(() => {
+    if (!replayMode) return;
+    const summary = applyReplayTick(nodes, replayTick);
+    setReplaySummary(summary);
+    setRevision((r) => r + 1);
+  }, [replayMode, replayTick, nodes]);
+
+  useEffect(() => {
+    if (!replayMode || !replayPlaying) return;
+    const id = window.setInterval(() => {
+      setReplayTick((t) => (t >= REPLAY_MAX_TICK ? 0 : t + 1));
+    }, 240);
+    return () => window.clearInterval(id);
+  }, [replayMode, replayPlaying]);
+
+  // Telemetry stream: uses dedicated Web Worker (Transferable TypedArrays) at >=2,500 nodes
+  useEffect(() => {
+    if (!streaming || replayMode) {
+      setWorkerActive(false);
+      return;
+    }
+    const batchSize = Math.max(12, Math.floor(nodes.length / 60));
+    if (nodes.length >= 2500 && typeof Worker !== 'undefined') {
+      try {
+        const worker = new Worker(new URL('./telemetryWorker.ts', import.meta.url), { type: 'module' });
+        setWorkerActive(true);
+        worker.onmessage = (evt: MessageEvent<{ indices: Uint32Array; statuses: Uint8Array; temps: Float32Array; vibes: Float32Array }>) => {
+          const { indices, statuses, temps, vibes } = evt.data;
+          const now = new Date().toLocaleTimeString('ko-KR', { hour12: false });
+          const newAlarms: AlarmEvent[] = [];
+          for (let k = 0; k < indices.length; k++) {
+            const idx = indices[k];
+            const node = nodes[idx];
+            if (!node) continue;
+            const nextStatus = statuses[k] === 2 ? 'ALARM' : statuses[k] === 1 ? 'WARN' : 'NORMAL';
+            node.temperature = temps[k];
+            node.vibration = vibes[k];
+            if (node.status !== nextStatus) {
+              node.status = nextStatus;
+              if (nextStatus !== 'NORMAL' && newAlarms.length < 6) {
+                newAlarms.push({
+                  eventId: `${node.id}-${Date.now()}-${k}`,
+                  equipIndex: idx,
+                  equipId: node.id,
+                  bay: node.bay,
+                  status: nextStatus,
+                  temperature: node.temperature,
+                  timestamp: now,
+                });
+              }
+            }
+          }
+          setRevision((r) => r + 1);
+          if (newAlarms.length > 0) {
+            setAlarms((prev) => [...newAlarms, ...prev].slice(0, 30));
+          }
+        };
+        const timer = window.setInterval(() => {
+          worker.postMessage({ count: nodes.length, batchSize });
+        }, 600);
+        return () => {
+          window.clearInterval(timer);
+          worker.terminate();
+          setWorkerActive(false);
+        };
+      } catch {
+        setWorkerActive(false);
+      }
+    }
+
+    setWorkerActive(false);
     const timer = window.setInterval(() => {
-      const { changedIndices, newAlarms } = stepTelemetry(nodes, Math.max(12, Math.floor(nodes.length / 60)));
+      const { changedIndices, newAlarms } = stepTelemetry(nodes, batchSize);
       if (changedIndices.length > 0) {
         setRevision((r) => r + 1);
       }
@@ -316,7 +433,7 @@ export default function App() {
       }
     }, 600);
     return () => window.clearInterval(timer);
-  }, [streaming, nodes]);
+  }, [streaming, replayMode, nodes]);
 
   const matchedSet = useMemo(() => {
     if (!spatialFilter || spatialFilter.ringLonLat.length < 4) return null;
@@ -376,9 +493,9 @@ export default function App() {
         <header className="brand-header">
           <div className="brand-top">
             <h1>Realtime 3D Digital Twin</h1>
-            <span className="ver-pill">v1.6</span>
+            <span className="ver-pill">v1.7</span>
           </div>
-          <p className="sub">4-Repo Geospatial Control · Trench Corridor &amp; RTC 60fps</p>
+          <p className="sub">4-Repo Geospatial Control · MVT · 60-Tick Replay &amp; Web Worker</p>
         </header>
 
         <section className="card">
@@ -404,6 +521,12 @@ export default function App() {
             <div className="eco-item">
               <span>spatial-data-qa 안전구역</span>
               <strong className="ok">{safetyZones.sourceLabel}</strong>
+            </div>
+            <div className="eco-item">
+              <span>SSE 무폴링 스트림</span>
+              <strong className={sseLive ? 'ok' : 'muted'}>
+                {sseLive ? `SSE LIVE (${sseEvents} evt)` : 'STANDALONE'}
+              </strong>
             </div>
           </div>
         </section>
@@ -480,7 +603,8 @@ export default function App() {
               >
                 <option value={400}>400대</option>
                 <option value={1600}>1,600대</option>
-                <option value={2500}>2,500대</option>
+                <option value={2500}>2,500대 (Web Worker)</option>
+                <option value={10000}>10,000대 (Web Worker · 1 Draw Call)</option>
               </select>
             </label>
             <label>
@@ -684,6 +808,13 @@ export default function App() {
             </button>
             <button
               type="button"
+              className={`preset-chip ${replayMode ? 'active-chip' : ''}`}
+              onClick={() => applyPresetScenario('replay')}
+            >
+              ⑤ 60틱 사고리플레이
+            </button>
+            <button
+              type="button"
               className={copiedLink ? 'permalink-btn copied' : 'permalink-btn'}
               onClick={copyCurrentPermalink}
             >
@@ -726,7 +857,7 @@ export default function App() {
               {(viewMode === '3D' || viewMode === 'SPLIT') && (
                 <div className="pane">
                   <div className="pane-floating-badge">
-                    Three.js InstancedMesh · {metrics.fps} FPS · {metrics.drawCalls} Draw Call ·{' '}
+                    Three.js InstancedMesh · {equipCount.toLocaleString()}대 · {workerActive ? 'Web Worker · ' : ''}{metrics.fps} FPS · {metrics.drawCalls} Draw Call ·{' '}
                     {precisionMode === 'RTC_LOCAL_ORIGIN' ? 'RTC 0.008mm' : 'Float32 Jitter'}
                   </div>
                   <TwinCanvas
@@ -750,6 +881,22 @@ export default function App() {
                 </div>
               )}
             </div>
+            {replayMode && (
+              <IncidentReplayDock
+                tick={replayTick}
+                playing={replayPlaying}
+                summary={replaySummary}
+                onChangeTick={(nextTick) => {
+                  setReplayPlaying(false);
+                  setReplayTick(nextTick);
+                }}
+                onTogglePlay={() => setReplayPlaying((p) => !p)}
+                onClose={() => {
+                  setReplayPlaying(false);
+                  setReplayMode(false);
+                }}
+              />
+            )}
             {sectionLine && sectionReport && (
               <SubsurfaceSectionPanel
                 sectionLine={sectionLine}

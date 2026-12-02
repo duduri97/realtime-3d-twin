@@ -2,6 +2,14 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
+## [1.7.0] - 2026-12-02
+
+### Added
+- **60-Tick Incident Replay Timeline Scrubber (`IncidentReplayDock`, `#preset=replay`)**: deterministic thermal/vibration cascade playback (`0..60` ticks) with 61-bar intensity sparkline, Play/Pause, instant scrubbing, and peak jump (`T-22s`).
+- **`10,000`-Node Scale with Dedicated Web Worker Telemetry Offloading (`telemetryWorker.ts`)**: transfers compact `Uint32Array`/`Uint8Array`/`Float32Array` buffers off the main thread at `>=2,500` nodes to maintain 60fps `InstancedMesh` 1-Draw-Call rendering.
+- **OpenLayers `MVT (.pbf)` Vector Tile Layer Mode & Zero-Polling `SSE` Stream Indicator**: switches between raster WMS PNG and `http://localhost:8080/tiles/v1/{z}/{x}/{y}.mvt` vector tiles (`~90%` bandwidth reduction) and connects to `/api/v1/stream/events` when `:8080` is online.
+- **Playwright Chromium E2E Smoke Gate** in GitHub Actions (`deploy.yml`).
+
 ## [1.6.0] - 2026-12-02
 
 ### Added

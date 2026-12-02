@@ -8,6 +8,8 @@ import {
   wgs84ToEpsg5186,
 } from '../subsurfaceSection';
 import { buildTwinPermalinkHash, parseTwinUrlHash } from '../urlTwinState';
+import { applyReplayTick } from '../incidentReplay';
+import { createEquipmentGrid } from '../sensorStream';
 
 describe('Subsurface 2D/3D Cross-Section, Trench Corridor & URL Permalink Engine', () => {
   it('projects Seoul City Hall to EPSG:5186 Central Belt meters within 1m accuracy', () => {
@@ -85,5 +87,23 @@ describe('Subsurface 2D/3D Cross-Section, Trench Corridor & URL Permalink Engine
 
     const parallel = intersectSegments2D(0, 0, 10, 0, 0, 5, 10, 5);
     expect(parallel).toBeNull();
+  });
+
+  it('replays 60-tick thermal cascade deterministically and restores #preset=replay', () => {
+    const replayPreset = parseTwinUrlHash('#preset=replay');
+    expect(replayPreset.replayMode).toBe(true);
+    expect(replayPreset.replayTick).toBe(34);
+
+    const nodes = createEquipmentGrid(400);
+    const baseline = applyReplayTick(nodes, 0);
+    expect(baseline.alarmCount).toBe(0);
+    expect(baseline.warnCount).toBe(0);
+
+    const peak = applyReplayTick(nodes, 38);
+    expect(peak.alarmCount).toBeGreaterThan(10);
+    expect(peak.phaseTone).toBe('danger');
+
+    const recovered = applyReplayTick(nodes, 60);
+    expect(recovered.alarmCount).toBeLessThan(peak.alarmCount);
   });
 });
