@@ -32,6 +32,7 @@ interface TwinCanvasProps {
   matchedSet: Set<number> | null;
   sectionLine: SectionLine | null;
   sectionReport: CrossSectionReport | null;
+  trenchHalfWidth: number;
   showSubsurface3D: boolean;
   precisionMode: PrecisionMode;
   clippingX: number;
@@ -57,6 +58,7 @@ export function TwinCanvas({
   matchedSet,
   sectionLine,
   sectionReport,
+  trenchHalfWidth,
   showSubsurface3D,
   precisionMode,
   clippingX,
@@ -87,8 +89,8 @@ export function TwinCanvas({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#020617');
-    scene.fog = new THREE.FogExp2('#020617', 0.0065);
+    scene.background = new THREE.Color('#040914');
+    scene.fog = new THREE.FogExp2('#040914', 0.0062);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(
@@ -111,8 +113,8 @@ export function TwinCanvas({
     controls.maxPolarAngle = Math.PI * 0.6;
     controlsRef.current = controls;
 
-    scene.add(new THREE.AmbientLight('#cbd5e1', 0.8));
-    const dirLight = new THREE.DirectionalLight('#ffffff', 1.2);
+    scene.add(new THREE.AmbientLight('#cbd5e1', 0.82));
+    const dirLight = new THREE.DirectionalLight('#ffffff', 1.25);
     dirLight.position.set(40, 80, 40);
     scene.add(dirLight);
 
@@ -344,7 +346,7 @@ export function TwinCanvas({
     }
   }, [showSubsurface3D, hasActiveSection, nodes.length, useInstancing]);
 
-  // Render dynamic A->B excavation section curtain & intersection risk markers
+  // Render dynamic A->B excavation section curtain, 3D trench corridor volume & risk markers
   useEffect(() => {
     const group = subsurfaceGroupRef.current;
     if (!group) return;
@@ -357,6 +359,7 @@ export function TwinCanvas({
     const excavBottomY = -(sectionReport?.excavationDepthMeters ?? 1.85) * depthVisualScale;
     const topY = 2.0;
 
+    // 1. Centerline cut curtain
     const curtainVerts = new Float32Array([
       sx, topY, sz,
       ex, topY, ez,
@@ -371,11 +374,40 @@ export function TwinCanvas({
     const curtainMat = new THREE.MeshBasicMaterial({
       color: '#fb7185',
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.2,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     group.add(new THREE.Mesh(curtainGeom, curtainMat));
+
+    // 2. 3D Trench Corridor Box Volume (±trenchHalfWidth) below GL 0m
+    const dx = ex - sx;
+    const dz = ez - sz;
+    const horizLen = Math.hypot(dx, dz);
+    if (horizLen > 0.1) {
+      const trenchHeight = Math.max(0.5, -excavBottomY);
+      const visualTrenchWidth = Math.max(0.7, trenchHalfWidth * 1.15);
+      const trenchGeom = new THREE.BoxGeometry(horizLen, trenchHeight, visualTrenchWidth);
+      const trenchMat = new THREE.MeshBasicMaterial({
+        color: '#f43f5e',
+        transparent: true,
+        opacity: 0.13,
+        depthWrite: false,
+      });
+      const trenchMesh = new THREE.Mesh(trenchGeom, trenchMat);
+      trenchMesh.position.set((sx + ex) / 2, -trenchHeight / 2, (sz + ez) / 2);
+      trenchMesh.rotation.y = -Math.atan2(dz, dx);
+      group.add(trenchMesh);
+
+      const edgesGeom = new THREE.EdgesGeometry(trenchGeom);
+      const edgesLine = new THREE.LineSegments(
+        edgesGeom,
+        new THREE.LineBasicMaterial({ color: '#fb7185', transparent: true, opacity: 0.65 })
+      );
+      edgesLine.position.copy(trenchMesh.position);
+      edgesLine.rotation.copy(trenchMesh.rotation);
+      group.add(edgesLine);
+    }
 
     const cutBorder = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(sx, topY, sz),
@@ -402,8 +434,39 @@ export function TwinCanvas({
         marker.position.set(hx, hy, hz);
         group.add(marker);
       }
+
+      // 3. Highlight parallel proximity hazard conduits (denom == 0 blind-spot protection)
+      const upAxis = new THREE.Vector3(0, 1, 0);
+      for (const hz of sectionReport.parallelCorridorHazards ?? []) {
+        const matchedCorridor = SYNTHETIC_SUBSURFACE_CORRIDORS.find((c) => c.id === hz.corridorId);
+        if (!matchedCorridor) continue;
+        const sleeveColor = hz.riskLevel === 'CRITICAL_PARALLEL_INTRUSION' ? '#ef4444' : '#fb7185';
+        const sleeveRadius = Math.max(0.45, (matchedCorridor.diameterMm / 1000.0) * 0.95);
+        for (let i = 0; i < matchedCorridor.waypoints.length - 1; i++) {
+          const w1 = matchedCorridor.waypoints[i];
+          const w2 = matchedCorridor.waypoints[i + 1];
+          const [x1, z1] = wgs84ToGrid(w1.lon, w1.lat);
+          const [x2, z2] = wgs84ToGrid(w2.lon, w2.lat);
+          const p1 = new THREE.Vector3(x1, -w1.depthMeters * depthVisualScale, z1);
+          const p2 = new THREE.Vector3(x2, -w2.depthMeters * depthVisualScale, z2);
+          const dir = new THREE.Vector3().subVectors(p2, p1);
+          const len = dir.length();
+          if (len < 0.05) continue;
+          const sleeveGeom = new THREE.CylinderGeometry(sleeveRadius, sleeveRadius, len, 14);
+          const sleeveMat = new THREE.MeshBasicMaterial({
+            color: sleeveColor,
+            transparent: true,
+            opacity: 0.34,
+            depthWrite: false,
+          });
+          const sleeve = new THREE.Mesh(sleeveGeom, sleeveMat);
+          sleeve.position.copy(p1).add(p2).multiplyScalar(0.5);
+          sleeve.quaternion.setFromUnitVectors(upAxis, dir.clone().normalize());
+          group.add(sleeve);
+        }
+      }
     }
-  }, [sectionLine, sectionReport, nodes.length, useInstancing]);
+  }, [sectionLine, sectionReport, trenchHalfWidth, nodes.length, useInstancing]);
 
   // Sync updated colors, spatial filter dimming, and RTC vs Direct Float32 positions without rebuilding scene
   useEffect(() => {

@@ -23,6 +23,10 @@ export interface SectionLine {
 }
 
 export type ClearanceRiskLevel = 'CRITICAL_STRIKE' | 'WARNING_CLEARANCE' | 'SAFE';
+export type ParallelHazardRiskLevel =
+  | 'CRITICAL_PARALLEL_INTRUSION'
+  | 'WARNING_PARALLEL_PROXIMITY'
+  | 'SAFE';
 
 export interface IntersectedPipeHit {
   corridorId: string;
@@ -40,6 +44,19 @@ export interface IntersectedPipeHit {
   riskLevel: ClearanceRiskLevel;
 }
 
+export interface CorridorProximityHazard {
+  corridorId: string;
+  utilityType: string;
+  label: string;
+  diameterMm: number;
+  colorHex: string;
+  minLateralWallClearanceMeters: number;
+  overlapStartChainageMeters: number;
+  overlapEndChainageMeters: number;
+  representativeCrownDepthMeters: number;
+  riskLevel: ParallelHazardRiskLevel;
+}
+
 export interface CrossSectionReport {
   calculationCrs: string;
   sourceLabel: string;
@@ -47,20 +64,29 @@ export interface CrossSectionReport {
   naiveWebMercatorLengthMeters: number;
   lengthDistortionPercentPrevented: number;
   excavationDepthMeters: number;
+  trenchHalfWidthMeters: number;
   safetyClearanceThresholdMeters: number;
   totalIntersections: number;
   warningOrCriticalCount: number;
   minClearanceFromExcavationMeters: number | null;
   minPipeToPipeClearanceMeters: number | null;
   hits: IntersectedPipeHit[];
+  parallelCorridorHazards: CorridorProximityHazard[];
 }
 
 export const SAFETY_CLEARANCE_THRESHOLD_M = 0.8;
+export const DEFAULT_TRENCH_HALF_WIDTH_M = 1.2;
 
 export const PRESET_EXCAVATION_LINE: SectionLine = {
   label: '북서→남동 간선 굴착 단면 (A→B)',
   startLonLat: [126.9735, 37.5695],
   endLonLat: [126.9825, 37.5635],
+};
+
+export const PRESET_PARALLEL_TRENCH_LINE: SectionLine = {
+  label: '동서 광통신관 평행 근접 굴착 (0.55m · denom=0)',
+  startLonLat: [126.972, 37.566905],
+  endLonLat: [126.983, 37.566905],
 };
 
 export const SYNTHETIC_SUBSURFACE_CORRIDORS: SubsurfaceCorridor[] = [
@@ -144,7 +170,6 @@ export const SYNTHETIC_SUBSURFACE_CORRIDORS: SubsurfaceCorridor[] = [
   },
 ];
 
-// GRS80 Transverse Mercator (EPSG:5186 — Korea 2000 Central Belt 2010)
 const GRS80_A = 6378137.0;
 const GRS80_F = 1.0 / 298.257222101;
 const GRS80_E2 = 2 * GRS80_F - GRS80_F * GRS80_F;
@@ -231,6 +256,52 @@ export function intersectSegments2D(
   return null;
 }
 
+function projectFractionOnSegment(
+  sx: number,
+  sy: number,
+  ex: number,
+  ey: number,
+  px: number,
+  py: number
+): number {
+  const vx = ex - sx;
+  const vy = ey - sy;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq < 1e-9) return 0;
+  return Math.max(0, Math.min(1, ((px - sx) * vx + (py - sy) * vy) / lenSq));
+}
+
+function pointToSegmentDistance(
+  px: number,
+  py: number,
+  sx: number,
+  sy: number,
+  ex: number,
+  ey: number
+): number {
+  const t = projectFractionOnSegment(sx, sy, ex, ey, px, py);
+  return Math.hypot(px - (sx + t * (ex - sx)), py - (sy + t * (ey - sy)));
+}
+
+export function segmentToSegmentDistance2D(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number
+): number {
+  if (intersectSegments2D(ax, ay, bx, by, cx, cy, dx, dy) !== null) return 0;
+  return Math.min(
+    pointToSegmentDistance(ax, ay, cx, cy, dx, dy),
+    pointToSegmentDistance(bx, by, cx, cy, dx, dy),
+    pointToSegmentDistance(cx, cy, ax, ay, bx, by),
+    pointToSegmentDistance(dx, dy, ax, ay, bx, by)
+  );
+}
+
 function round2(v: number): number {
   return Math.round(v * 100) / 100;
 }
@@ -238,11 +309,15 @@ function round2(v: number): number {
 export function computeLocalCrossSection(
   line: SectionLine,
   excavationDepthMeters: number,
+  trenchHalfWidthMeters: number = DEFAULT_TRENCH_HALF_WIDTH_M,
   corridors: SubsurfaceCorridor[] = SYNTHETIC_SUBSURFACE_CORRIDORS,
   sourceLabel = 'STANDALONE EPSG:5186'
 ): CrossSectionReport {
   const finiteDepth = Number.isFinite(excavationDepthMeters) ? excavationDepthMeters : 1.85;
   const safeExcavation = Math.max(0.3, Math.min(12.0, finiteDepth));
+  const finiteTrench = Number.isFinite(trenchHalfWidthMeters) ? trenchHalfWidthMeters : DEFAULT_TRENCH_HALF_WIDTH_M;
+  const safeTrench = Math.max(0.2, Math.min(10.0, finiteTrench));
+
   const [sx, sy] = wgs84ToEpsg5186(line.startLonLat[0], line.startLonLat[1]);
   const [ex, ey] = wgs84ToEpsg5186(line.endLonLat[0], line.endLonLat[1]);
   const rawLength = Math.hypot(ex - sx, ey - sy);
@@ -254,6 +329,8 @@ export function computeLocalCrossSection(
   const distortionPct = rawLength < 0.5 ? 0 : ((mercatorLen - rawLength) / rawLength) * 100.0;
 
   const hits: IntersectedPipeHit[] = [];
+  const crossedIds = new Set<string>();
+
   for (const corridor of corridors) {
     for (let i = 0; i < corridor.waypoints.length - 1; i++) {
       const p1 = corridor.waypoints[i];
@@ -269,6 +346,7 @@ export function computeLocalCrossSection(
         continue;
       }
 
+      crossedIds.add(corridor.id);
       const hitLon = Number((line.startLonLat[0] + t * (line.endLonLat[0] - line.startLonLat[0])).toFixed(6));
       const hitLat = Number((line.startLonLat[1] + t * (line.endLonLat[1] - line.startLonLat[1])).toFixed(6));
       const centerDepth = p1.depthMeters + u * (p2.depthMeters - p1.depthMeters);
@@ -299,9 +377,64 @@ export function computeLocalCrossSection(
     }
   }
 
-  hits.sort((a, b) => a.chainageMeters - b.chainageMeters);
+  const parallelCorridorHazards: CorridorProximityHazard[] = [];
+  for (const corridor of corridors) {
+    if (crossedIds.has(corridor.id)) continue;
+    const pipeRadiusM = corridor.diameterMm / 2000.0;
+    const envelopeRadius = safeTrench + pipeRadiusM + SAFETY_CLEARANCE_THRESHOLD_M;
+    let bestCenterDist = Number.MAX_VALUE;
+    let spanStartT = 1.0;
+    let spanEndT = 0.0;
+    let repDepth = corridor.waypoints[0].depthMeters;
 
-  const warningOrCriticalCount = hits.filter((h) => h.riskLevel !== 'SAFE').length;
+    for (let i = 0; i < corridor.waypoints.length - 1; i++) {
+      const p1 = corridor.waypoints[i];
+      const p2 = corridor.waypoints[i + 1];
+      const [c1x, c1y] = wgs84ToEpsg5186(p1.lon, p1.lat);
+      const [c2x, c2y] = wgs84ToEpsg5186(p2.lon, p2.lat);
+      const minSegDist = segmentToSegmentDistance2D(sx, sy, ex, ey, c1x, c1y, c2x, c2y);
+      if (minSegDist <= envelopeRadius) {
+        if (minSegDist < bestCenterDist) {
+          bestCenterDist = minSegDist;
+          repDepth = (p1.depthMeters + p2.depthMeters) / 2.0;
+        }
+        const t1 = projectFractionOnSegment(sx, sy, ex, ey, c1x, c1y);
+        const t2 = projectFractionOnSegment(sx, sy, ex, ey, c2x, c2y);
+        spanStartT = Math.min(spanStartT, Math.min(t1, t2));
+        spanEndT = Math.max(spanEndT, Math.max(t1, t2));
+      }
+    }
+
+    if (bestCenterDist <= envelopeRadius) {
+      const lateralWallClearance = round2(bestCenterDist - safeTrench - pipeRadiusM);
+      const crownDepth = round2(repDepth - pipeRadiusM);
+      const verticallyExposed = crownDepth - safeExcavation < SAFETY_CLEARANCE_THRESHOLD_M;
+      let riskLevel: ParallelHazardRiskLevel = 'SAFE';
+      if (lateralWallClearance <= 0 && verticallyExposed) {
+        riskLevel = 'CRITICAL_PARALLEL_INTRUSION';
+      } else if (lateralWallClearance < SAFETY_CLEARANCE_THRESHOLD_M) {
+        riskLevel = 'WARNING_PARALLEL_PROXIMITY';
+      }
+      parallelCorridorHazards.push({
+        corridorId: corridor.id,
+        utilityType: corridor.utilityType,
+        label: corridor.label,
+        diameterMm: corridor.diameterMm,
+        colorHex: corridor.colorHex,
+        minLateralWallClearanceMeters: lateralWallClearance,
+        overlapStartChainageMeters: round2(Math.min(spanStartT, spanEndT) * sectionLength),
+        overlapEndChainageMeters: round2(Math.max(spanStartT, spanEndT) * sectionLength),
+        representativeCrownDepthMeters: crownDepth,
+        riskLevel,
+      });
+    }
+  }
+
+  hits.sort((a, b) => a.chainageMeters - b.chainageMeters);
+  parallelCorridorHazards.sort((a, b) => a.minLateralWallClearanceMeters - b.minLateralWallClearanceMeters);
+
+  const hitRisks = hits.filter((h) => h.riskLevel !== 'SAFE').length;
+  const parallelRisks = parallelCorridorHazards.filter((h) => h.riskLevel !== 'SAFE').length;
   const minClearanceFromExcavationMeters =
     hits.length > 0 ? Math.min(...hits.map((h) => h.clearanceFromExcavationMeters)) : null;
 
@@ -326,18 +459,21 @@ export function computeLocalCrossSection(
     naiveWebMercatorLengthMeters: round2(mercatorLen),
     lengthDistortionPercentPrevented: round2(distortionPct),
     excavationDepthMeters: round2(safeExcavation),
+    trenchHalfWidthMeters: round2(safeTrench),
     safetyClearanceThresholdMeters: SAFETY_CLEARANCE_THRESHOLD_M,
     totalIntersections: hits.length,
-    warningOrCriticalCount,
+    warningOrCriticalCount: hitRisks + parallelRisks,
     minClearanceFromExcavationMeters,
     minPipeToPipeClearanceMeters: minPipeSep,
     hits,
+    parallelCorridorHazards,
   };
 }
 
 export async function resolveCrossSection(
   line: SectionLine,
   excavationDepthMeters: number,
+  trenchHalfWidthMeters: number,
   spatialOnline: boolean,
   signal?: AbortSignal,
   spatialUrl = 'http://localhost:8080',
@@ -360,6 +496,7 @@ export async function resolveCrossSection(
             endLon: line.endLonLat[0],
             endLat: line.endLonLat[1],
             excavationDepthMeters,
+            trenchHalfWidthMeters,
           }),
         },
         2500
@@ -369,6 +506,9 @@ export async function resolveCrossSection(
         if (Array.isArray(data?.hits) && Number.isFinite(data?.sectionLengthMeters)) {
           return {
             ...data,
+            parallelCorridorHazards: Array.isArray(data?.parallelCorridorHazards)
+              ? data.parallelCorridorHazards
+              : [],
             sourceLabel: 'OPENAPI :8080 (EPSG:5186)',
           };
         }
@@ -377,5 +517,5 @@ export async function resolveCrossSection(
       // Fallback cleanly to deterministic standalone geometry engine
     }
   }
-  return computeLocalCrossSection(line, excavationDepthMeters);
+  return computeLocalCrossSection(line, excavationDepthMeters, trenchHalfWidthMeters);
 }

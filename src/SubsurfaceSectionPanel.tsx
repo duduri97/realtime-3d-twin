@@ -1,11 +1,19 @@
-import type { CrossSectionReport, SectionLine } from './subsurfaceSection';
+import {
+  PRESET_EXCAVATION_LINE,
+  PRESET_PARALLEL_TRENCH_LINE,
+  type CrossSectionReport,
+  type SectionLine,
+} from './subsurfaceSection';
 
 interface SubsurfaceSectionPanelProps {
   sectionLine: SectionLine;
   report: CrossSectionReport;
   excavationDepth: number;
+  trenchHalfWidth: number;
   showSubsurface3D: boolean;
   onChangeExcavationDepth: (depth: number) => void;
+  onChangeTrenchHalfWidth: (halfWidth: number) => void;
+  onSelectPresetLine: (line: SectionLine) => void;
   onToggleSubsurface3D: (visible: boolean) => void;
   onClose: () => void;
 }
@@ -14,13 +22,16 @@ export function SubsurfaceSectionPanel({
   sectionLine,
   report,
   excavationDepth,
+  trenchHalfWidth,
   showSubsurface3D,
   onChangeExcavationDepth,
+  onChangeTrenchHalfWidth,
+  onSelectPresetLine,
   onToggleSubsurface3D,
   onClose,
 }: SubsurfaceSectionPanelProps) {
-  const svgW = 880;
-  const svgH = 166;
+  const svgW = 900;
+  const svgH = 164;
   const padL = 56;
   const padR = 28;
   const padT = 20;
@@ -36,22 +47,40 @@ export function SubsurfaceSectionPanel({
   const excavY = toY(excavationDepth);
   const bufferY = toY(Math.min(maxDepth, excavationDepth + report.safetyClearanceThresholdMeters));
   const quarterTicks = [0, 0.25, 0.5, 0.75, 1];
+  const parallelHazards = report.parallelCorridorHazards ?? [];
 
   return (
     <section className="subsurface-dock" aria-label="지하 매설관로 2D 종단면도 및 굴착 안전이격 분석">
       <div className="subsurface-header">
         <div className="subsurface-title-group">
-          <strong>2D 지하 매설관로 종단면도 ({sectionLine.label})</strong>
+          <span className="dock-eyebrow">SUBSURFACE SECTION</span>
+          <strong>{sectionLine.label}</strong>
           <span className="source-badge sim">{report.sourceLabel}</span>
           <span className="subsurface-meta">
-            실거리 <code>{report.sectionLengthMeters}m</code> (EPSG:3857 대비{' '}
-            <code>+{report.lengthDistortionPercentPrevented}%</code> 길이 왜곡 차단)
+            실거리 <code>{report.sectionLengthMeters}m</code> · Web Mercator{' '}
+            <code>+{report.lengthDistortionPercentPrevented}%</code> 왜곡 보정
           </span>
         </div>
 
         <div className="subsurface-controls">
+          <div className="seg-group" role="group" aria-label="단면 프리셋 전환">
+            <button
+              type="button"
+              className={`seg-btn ${sectionLine.label === PRESET_EXCAVATION_LINE.label ? 'active' : ''}`}
+              onClick={() => onSelectPresetLine(PRESET_EXCAVATION_LINE)}
+            >
+              사선 교차단면
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${sectionLine.label === PRESET_PARALLEL_TRENCH_LINE.label ? 'active' : ''}`}
+              onClick={() => onSelectPresetLine(PRESET_PARALLEL_TRENCH_LINE)}
+            >
+              평행 근접굴착(denom=0)
+            </button>
+          </div>
           <label className="inline-slider">
-            굴착 심도 <strong>GL -{excavationDepth.toFixed(2)}m</strong>
+            심도 <strong>-{excavationDepth.toFixed(2)}m</strong>
             <input
               aria-label="목표 굴착 심도"
               type="range"
@@ -62,6 +91,18 @@ export function SubsurfaceSectionPanel({
               onChange={(e) => onChangeExcavationDepth(Number(e.target.value))}
             />
           </label>
+          <label className="inline-slider">
+            트렌치 반폭 <strong>±{trenchHalfWidth.toFixed(1)}m</strong>
+            <input
+              aria-label="굴착 트렌치 반폭"
+              type="range"
+              min={0.4}
+              max={3.0}
+              step={0.1}
+              value={trenchHalfWidth}
+              onChange={(e) => onChangeTrenchHalfWidth(Number(e.target.value))}
+            />
+          </label>
           <label className="chk">
             <input
               type="checkbox"
@@ -70,18 +111,21 @@ export function SubsurfaceSectionPanel({
             />
             3D 지하 투시
           </label>
-          <button type="button" className="mini-btn" onClick={onClose}>
-            단면 닫기
+          <button type="button" className="mini-btn ghost-btn" onClick={onClose}>
+            닫기
           </button>
         </div>
       </div>
 
       <div className="subsurface-kpis">
         <span className="stat-chip">
-          교차 관로: <strong>{report.totalIntersections}개소</strong>
+          중심선 교차: <strong>{report.totalIntersections}개소</strong>
+        </span>
+        <span className="stat-chip">
+          평행 복도 근접: <strong>{parallelHazards.length}건</strong>
         </span>
         <span className={`stat-chip ${report.warningOrCriticalCount > 0 ? 'chip-danger' : 'chip-ok'}`}>
-          안전이격 경보(&lt;{report.safetyClearanceThresholdMeters}m):{' '}
+          통합 이격 경보(&lt;{report.safetyClearanceThresholdMeters}m):{' '}
           <strong>{report.warningOrCriticalCount}건</strong>
         </span>
         <span className="stat-chip">
@@ -89,7 +133,9 @@ export function SubsurfaceSectionPanel({
           <strong>
             {report.minClearanceFromExcavationMeters !== null
               ? `${report.minClearanceFromExcavationMeters}m`
-              : '-'}
+              : parallelHazards.length > 0
+                ? `측방 ${parallelHazards[0].minLateralWallClearanceMeters}m`
+                : '-'}
           </strong>
         </span>
         <span className="stat-chip">
@@ -102,6 +148,20 @@ export function SubsurfaceSectionPanel({
         </span>
       </div>
 
+      {parallelHazards.length > 0 && (
+        <div className="parallel-hazard-banner" role="status">
+          {parallelHazards.map((hz) => (
+            <span key={hz.corridorId} className={`parallel-item ${hz.riskLevel !== 'SAFE' ? 'danger' : 'safe'}`}>
+              <strong>[평행 복도 버퍼 감지]</strong> {hz.label} · 구간 {hz.overlapStartChainageMeters}m~
+              {hz.overlapEndChainageMeters}m · 관정 GL -{hz.representativeCrownDepthMeters}m ·{' '}
+              {hz.minLateralWallClearanceMeters <= 0
+                ? `트렌치 내부 침범 (${hz.minLateralWallClearanceMeters}m)`
+                : `측방 여유 ${hz.minLateralWallClearanceMeters}m`}
+            </span>
+          ))}
+        </div>
+      )}
+
       <div className="subsurface-svg-wrap">
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
@@ -109,20 +169,26 @@ export function SubsurfaceSectionPanel({
           role="img"
           aria-label="절단선 A-B 기준 지하 매설관로 심도 및 굴착 안전이격 프로파일"
         >
-          <rect x={padL} y={padT} width={plotW} height={plotH} fill="#0b1220" rx={4} />
+          <defs>
+            <linearGradient id="soilGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#0b1528" />
+              <stop offset="100%" stopColor="#050a14" />
+            </linearGradient>
+          </defs>
+          <rect x={padL} y={padT} width={plotW} height={plotH} fill="url(#soilGrad)" rx={6} />
           <rect
             x={padL}
             y={padT}
             width={plotW}
             height={Math.max(0, excavY - padT)}
-            fill="rgba(239, 68, 68, 0.11)"
+            fill="rgba(244, 63, 94, 0.12)"
           />
           <rect
             x={padL}
             y={excavY}
             width={plotW}
             height={Math.max(0, bufferY - excavY)}
-            fill="rgba(245, 158, 11, 0.10)"
+            fill="rgba(245, 158, 11, 0.09)"
           />
 
           {[0, 1, 2, 3, 4].map((d) => {
@@ -135,11 +201,38 @@ export function SubsurfaceSectionPanel({
                   y1={y}
                   x2={padL + plotW}
                   y2={y}
-                  stroke={d === 0 ? '#34d399' : '#1e293b'}
+                  stroke={d === 0 ? '#10b981' : '#1e293b'}
                   strokeWidth={d === 0 ? 2 : 1}
                 />
                 <text x={padL - 8} y={y + 4} textAnchor="end" fill="#94a3b8" fontSize="10">
                   {d === 0 ? 'GL 0m' : `-${d.toFixed(0)}m`}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Parallel corridor longitudinal overlap bands */}
+          {parallelHazards.map((hz) => {
+            const x1 = toX(hz.overlapStartChainageMeters);
+            const x2 = Math.max(x1 + 8, toX(hz.overlapEndChainageMeters));
+            const yCrown = toY(hz.representativeCrownDepthMeters);
+            const barH = Math.max(8, ((hz.diameterMm / 1000.0) / maxDepth) * plotH * 1.6);
+            return (
+              <g key={`par-${hz.corridorId}`}>
+                <rect
+                  x={x1}
+                  y={yCrown}
+                  width={x2 - x1}
+                  height={barH}
+                  rx={4}
+                  fill={hz.colorHex}
+                  fillOpacity={0.28}
+                  stroke={hz.riskLevel === 'SAFE' ? '#34d399' : '#f43f5e'}
+                  strokeWidth={1.6}
+                  strokeDasharray="5 3"
+                />
+                <text x={(x1 + x2) / 2} y={yCrown - 5} textAnchor="middle" fill="#fda4af" fontSize="9.5" fontWeight="600">
+                  평행 근접: {hz.label} (측방 {hz.minLateralWallClearanceMeters}m)
                 </text>
               </g>
             );
@@ -162,12 +255,12 @@ export function SubsurfaceSectionPanel({
             y1={excavY}
             x2={padL + plotW}
             y2={excavY}
-            stroke="#f87171"
+            stroke="#fb7185"
             strokeWidth={1.8}
             strokeDasharray="6 4"
           />
-          <text x={padL + plotW - 6} y={excavY - 5} textAnchor="end" fill="#fca5a5" fontSize="10" fontWeight="600">
-            굴착 바닥선 (GL -{excavationDepth.toFixed(2)}m)
+          <text x={padL + plotW - 8} y={excavY - 5} textAnchor="end" fill="#fda4af" fontSize="10" fontWeight="600">
+            굴착 바닥선 (GL -{excavationDepth.toFixed(2)}m · 반폭 ±{trenchHalfWidth.toFixed(1)}m)
           </text>
 
           {report.hits.map((hit, idx) => {
@@ -209,7 +302,7 @@ export function SubsurfaceSectionPanel({
                   cy={cy}
                   r={visualRadiusPx}
                   fill={hit.colorHex}
-                  fillOpacity={0.9}
+                  fillOpacity={0.92}
                   stroke="#020617"
                   strokeWidth={1.8}
                 />

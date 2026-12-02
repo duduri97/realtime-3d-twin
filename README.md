@@ -1,38 +1,45 @@
 # realtime-3d-twin
 
 [![Deploy to GitHub Pages](https://github.com/duduri97/realtime-3d-twin/actions/workflows/deploy.yml/badge.svg)](https://github.com/duduri97/realtime-3d-twin/actions/workflows/deploy.yml)
+![Version](https://img.shields.io/badge/release-v1.6.0-38bdf8)
+![Stack](https://img.shields.io/badge/Three.js%20%2B%20OpenLayers-React%2019%20%C2%B7%20TypeScript-0ea5e9)
 
-**라이브 데모**: https://duduri97.github.io/realtime-3d-twin/
+> **OpenLayers 2D WMS 지도 + Three.js `InstancedMesh` 3D 디지털 트윈 통합 지오스페이셜 관제 플랫폼 (`v1.6.0`)**  
+> 별도 서버 설치 없이 브라우저에서 즉시 동작하는 **Standalone 모드**와 4-Repo 백엔드(`spatial-openapi-sdk`, `sql-tuning-lab`, `spatial-data-qa`) 실시간 연동 모드를 동시에 지원합니다.
 
-**OpenLayers 2D 이미지·벡터 지도(GeoServer WMS) + Three.js `InstancedMesh` 3D 디지털 트윈 통합 관제 뷰어**입니다.  
-단독 시뮬레이션(**Standalone**)은 물론, 로컬 백엔드 3종(`spatial-openapi-sdk`, `sql-tuning-lab`, `spatial-data-qa`) 및 GeoServer와 자동으로 연결되는 **Dual-Mode 4-Repo 아키텍처**로 설계되었습니다.
+## 🎯 10초 원클릭 라이브 시나리오 (설치 없이 즉시 실행)
 
-![2D OpenLayers 공간필터 · 3D 디지털 트윈 분할 연동 프리뷰](docs/preview-v140-split.png)
+| 시나리오 | 핵심 엔지니어링 검증 포인트 | 바로 열기 |
+| --- | --- | --- |
+| **① 사선 지하단면 (A→B)** | `EPSG:5186` 실거리 투영(`+26.1%` 왜곡 방지) · 6종 매설관로 종단면 SVG & 3D 트렌치 볼륨 | [**▶ 사선 지하단면 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=subsurface) |
+| **② 평행 근접굴착 (`denom == 0`)** | 중심선 교차가 `0`건인 평행 굴착 사각지대를 **트렌치 반폭 버퍼(`±1.1m`)**로 탐지 | [**▶ 평행굴착 위험탐지 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=parallel) |
+| **③ 2D → 3D 공간필터** | OpenLayers 다각형·반경 영역 Ray-Casting → `InstancedMesh` 1-Draw-Call 부분 하이라이트 | [**▶ 2D→3D 공간필터 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=filter) |
+| **④ 75% 로그 프루닝 콘솔** | 24h API 트래픽 · `X-Request-Id` 추적 · 75% 롤업 프루닝 시뮬레이터 · 보안 CSV 내보내기 | [**▶ 로그 관제 콘솔 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=monitor) |
+
+![2D/3D 지하 매설관로 단면 및 트렌치 복도 통합 관제 화면](docs/preview-v160-subsurface.png)
 
 ## 주요 기능
 
-1. **2D 절단선(A→B) 드로잉 → 지하 매설관로 2D 종단면도(`section2D`) & 3D 지하 파이프 뷰(`section3D`) (`v1.5.0`)**
-   - 2D 지도에서 **절단선(`LineString` A→B)**을 지정하거나 샘플 단면을 열면 한국 중부원점(`EPSG:5186`, Web Mercator `+26.1%` 길이 왜곡 보정) 기준으로 지하 합성 관로망(상수·154kV 전력구·광통신·열배관)과의 선분 교차 거리(`Chainage m`), 관정/관저 심도(`GL -m`), 굴착 안전이격(`<0.8m` 주의 · 직접 간섭 위험)을 산출합니다.
-   - 하단 **대화형 SVG 2D 종단면도(`SubsurfaceSectionPanel`)**와 **3D 지하 투시 파이프 메쉬·절단 커튼(`TwinCanvas`)**을 동시 시각화하며, `Standalone`과 `:8080` 단면 API 연동을 모두 지원합니다.
-2. **2D 다각형·반경 드로잉 → 3D 설비 실시간 공간 필터링 (`v1.3.0`)**
-   - 2D 지도에서 **다각형(`Polygon`)**, **반경 버퍼(`Circle` → 32각 폴리곤)** 또는 **샘플 영역 필터**를 적용하면 Ray-Casting 포함 판정으로 내부 3D 설비만 즉시 추출합니다.
-   - `InstancedMesh` 재생성 없이(1 Draw Call 유지) 3D 시안(Cyan) 볼륨 펜스 표시 및 외부 설비 감광(Dimming) 처리를 동기화합니다.
-2. **RTC 로컬 원점 (`lx, ly, lz`) vs Direct Float32 정밀도 비교 (`v1.3.0`)**
-   - 대규모 투영좌표(`EPSG:3857` 약 1,413만 m)를 GPU `Float32` 버퍼에 직접 업로드할 때 발생하는 양자화 이탈(`~456.3mm`)과 CPU 64비트 기준점 차감(**RTC 로컬 원점**, 오차 `0.008mm` 이하)을 실시간 토글로 비교합니다.
-3. **2D WMS 지도 · 3D 트윈 분할 연동 (`SPLIT` / `2D` / `3D` 뷰 전환)**
-   - WMS 소스 전환(`Built-in :8080`, `Docker GeoServer :8600`, `Offline 시뮬레이터`), 배경지도 전환, 투명도 조절, 거리 측정(`LineString`), 2D ↔ 3D 클릭 카메라 포커싱 지원
-4. **대규모 3D 최적화 (`InstancedMesh`) · 단면 절토 (`ClippingPlane`) · QA 안전구역**
-   - 2,500대 가상 설비 1-Draw-Call 렌더링, `ClippingPlane` 단면 절토 슬라이더, `spatial-data-qa` 발행 안전구역 2D/3D 시각화 및 구역 내 이상 설비 실시간 감지
-5. **사용자·API 로그 모니터링 콘솔 (`MONITOR`)**
-   - 24시간 호출 추이, `X-Request-Id` 상관관계 및 `401/403/429` 보안차단 조회, 수식 인젝션 방어 CSV 내보내기, 75% 상세 로그 프루닝 시뮬레이터 및 PII 마스킹 에러 클러스터링
+1. **평행 굴착 트렌치 복도 버퍼 (`trenchHalfWidth`) & URL 퍼머링크 공유 (`v1.6.0`)**
+   - 1차원 선분 교차(`denom == 0`)만으로는 놓치기 쉬운 **평행 매설관로 측방 침범(`CRITICAL_PARALLEL_INTRUSION`)**을 선분-대-선분 최단거리(`segmentToSegmentDistance2D`)와 2D/3D 트렌치 볼륨으로 실시간 시각화합니다.
+   - 상단 시나리오 칩 및 **`🔗 현재 뷰 링크 복사` (`#view=...&sec=...&depth=...&trench=...`)**로 현재 분석 상태를 URL 하나로 즉시 재현·공유할 수 있습니다.
+2. **2D 절단선(A→B) 드로잉 → 지하 매설관로 2D 종단면도 & 3D 지하 파이프 뷰 (`v1.5.0`)**
+   - 한국 중부원점(`EPSG:5186`, Web Mercator `+26.1%` 길이 왜곡 보정) 기준으로 지하 합성 관로망(상수·154kV 전력구·광통신·열배관)과의 교차 거리(`Chainage m`), 관정/관저 심도(`GL -m`), 굴착 안전이격(`<0.8m`)을 산출합니다.
+3. **2D 다각형·반경 드로잉 → 3D 설비 실시간 공간 필터링 (`v1.3.0`)**
+   - `Polygon` / `Circle`(32각 폴리곤) 영역 내부 설비를 Ray-Casting으로 판별하여 `InstancedMesh` 재생성 없이(1 Draw Call 유지) 시안(Cyan) 볼륨 펜스 및 외부 감광(Dimming)을 동기화합니다.
+4. **RTC 로컬 원점 (`lx, ly, lz`) vs Direct Float32 정밀도 비교 (`v1.3.0`)**
+   - 대규모 투영좌표(`EPSG:3857` 약 1,413만 m) GPU `Float32` 직접 업로드 시 발생하는 양자화 떨림(`~456.3mm`)과 CPU 64비트 기준점 차감(**RTC 로컬 원점**, 오차 `0.008mm` 이하)을 실시간 비교합니다.
+5. **대규모 3D 최적화 (`InstancedMesh`) · 단면 절토 (`ClippingPlane`) · QA 안전구역 연동**
+   - 2,500대 가상 설비 60fps 1-Draw-Call 렌더링, `ClippingPlane` 단면 절토 슬라이더, `spatial-data-qa` 발행 안전구역 2D/3D 시각화 및 구역 내 이상 설비 실시간 감지
+6. **사용자·API 로그 모니터링 콘솔 (`MONITOR`)**
+   - 24시간 호출 추이, `X-Request-Id` 상관관계 및 `401/403/429` 보안차단 조회, 수식 인젝션 방어 CSV 내보내기, 75% 상세 로그 프루닝 시뮬레이터
 
 ## 빠른 실행
 
 ```bash
 npm install
+npm test
 npm run dev
 ```
 
-## 공간데이터 QA 안전구역 연동
-
-`spatial-data-qa`(`:8082`) 및 `spatial-openapi-sdk`(`:8080`) 실행 시 배포된 활성 안전구역 버전을 자동으로 수신하며, 미기동 환경(GitHub Pages 포함)에서는 클린룸 **샘플 v1** 안전구역으로 무중단 동작합니다.
+Docker 풀스택 기동 시 루트 `docker-compose.ecosystem.yml`을 통해 `:5173` 컨테이너로 함께 실행됩니다.

@@ -31,28 +31,54 @@ import {
   type SpatialFilterPolygon,
 } from './publishedLayer';
 import {
+  DEFAULT_TRENCH_HALF_WIDTH_M,
   PRESET_EXCAVATION_LINE,
+  PRESET_PARALLEL_TRENCH_LINE,
   computeLocalCrossSection,
   resolveCrossSection,
   type CrossSectionReport,
   type SectionLine,
 } from './subsurfaceSection';
 import { SubsurfaceSectionPanel } from './SubsurfaceSectionPanel';
+import {
+  buildTwinPermalinkHash,
+  parseTwinUrlHash,
+  type TwinViewMode,
+} from './urlTwinState';
 
 export default function App() {
+  const initialUrlState = useMemo(
+    () => parseTwinUrlHash(typeof window !== 'undefined' ? window.location.hash : ''),
+    []
+  );
+
   const [equipCount, setEquipCount] = useState(1600);
-  const [viewMode, setViewMode] = useState<'3D' | '2D' | 'SPLIT' | 'MONITOR'>('SPLIT');
+  const [viewMode, setViewMode] = useState<TwinViewMode>(initialUrlState.viewMode ?? 'SPLIT');
   const [useInstancing, setUseInstancing] = useState(true);
   const [streaming, setStreaming] = useState(true);
-  const [clippingX, setClippingX] = useState(65);
-  const [precisionMode, setPrecisionMode] = useState<PrecisionMode>('RTC_LOCAL_ORIGIN');
+  const [clippingX, setClippingX] = useState(initialUrlState.clippingX ?? 65);
+  const [precisionMode, setPrecisionMode] = useState<PrecisionMode>(
+    initialUrlState.precisionMode ?? 'RTC_LOCAL_ORIGIN'
+  );
   const [showSafetyZones, setShowSafetyZones] = useState(true);
   const [safetyZones, setSafetyZones] = useState<SafetyZoneSnapshot>(sampleSnapshot);
-  const [spatialFilter, setSpatialFilter] = useState<SpatialFilterPolygon | null>(null);
-  const [sectionLine, setSectionLine] = useState<SectionLine | null>(null);
-  const [excavationDepth, setExcavationDepth] = useState(1.85);
-  const [showSubsurface3D, setShowSubsurface3D] = useState(false);
+  const [spatialFilter, setSpatialFilter] = useState<SpatialFilterPolygon | null>(
+    initialUrlState.spatialFilter ?? null
+  );
+  const [sectionLine, setSectionLine] = useState<SectionLine | null>(
+    initialUrlState.sectionLine ?? null
+  );
+  const [excavationDepth, setExcavationDepth] = useState(
+    initialUrlState.excavationDepth ?? 1.85
+  );
+  const [trenchHalfWidth, setTrenchHalfWidth] = useState(
+    initialUrlState.trenchHalfWidth ?? DEFAULT_TRENCH_HALF_WIDTH_M
+  );
+  const [showSubsurface3D, setShowSubsurface3D] = useState(
+    initialUrlState.showSubsurface3D ?? Boolean(initialUrlState.sectionLine)
+  );
   const [sectionReport, setSectionReport] = useState<CrossSectionReport | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const [revision, setRevision] = useState(0);
   const [alarms, setAlarms] = useState<AlarmEvent[]>([]);
@@ -69,8 +95,30 @@ export default function App() {
   const [sqlInfo, setSqlInfo] = useState<SqlHistoryInfo | null>(null);
   const [ackBusy, setAckBusy] = useState(false);
   const inspectSeqRef = useRef(0);
+  const copyTimerRef = useRef<number | null>(null);
 
   const nodes = useMemo(() => createEquipmentGrid(equipCount), [equipCount]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = parseTwinUrlHash(window.location.hash);
+      if (next.viewMode !== undefined) setViewMode(next.viewMode);
+      if (next.sectionLine !== undefined) setSectionLine(next.sectionLine);
+      if (next.excavationDepth !== undefined) setExcavationDepth(next.excavationDepth);
+      if (next.trenchHalfWidth !== undefined) setTrenchHalfWidth(next.trenchHalfWidth);
+      if (next.showSubsurface3D !== undefined) setShowSubsurface3D(next.showSubsurface3D);
+      if (next.spatialFilter !== undefined) setSpatialFilter(next.spatialFilter);
+      if (next.precisionMode !== undefined) setPrecisionMode(next.precisionMode);
+      if (next.clippingX !== undefined) setClippingX(next.clippingX);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const syncSafetyZones = useCallback(async (spatialOnlineFlag: boolean) => {
     const snap = await loadActiveSafetyZones(spatialOnlineFlag);
@@ -120,16 +168,70 @@ export default function App() {
     [conn.spatialOnline]
   );
 
+  const applyPresetScenario = useCallback(
+    (preset: 'subsurface' | 'parallel' | 'filter' | 'monitor') => {
+      const parsed = parseTwinUrlHash(`#preset=${preset}`);
+      if (parsed.viewMode !== undefined) setViewMode(parsed.viewMode);
+      if (parsed.sectionLine !== undefined) setSectionLine(parsed.sectionLine);
+      if (parsed.excavationDepth !== undefined) setExcavationDepth(parsed.excavationDepth);
+      if (parsed.trenchHalfWidth !== undefined) setTrenchHalfWidth(parsed.trenchHalfWidth);
+      if (parsed.showSubsurface3D !== undefined) setShowSubsurface3D(parsed.showSubsurface3D);
+      if (parsed.spatialFilter !== undefined) setSpatialFilter(parsed.spatialFilter);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', `#preset=${preset}`);
+      }
+      emitUserBeacon('CLICK', `프리셋 시나리오 전환 (${preset})`, 'PRESET_SCENARIO', 0, conn.spatialOnline);
+    },
+    [conn.spatialOnline]
+  );
+
+  const copyCurrentPermalink = useCallback(async () => {
+    const hash = buildTwinPermalinkHash({
+      viewMode,
+      sectionLine,
+      excavationDepth,
+      trenchHalfWidth,
+      showSubsurface3D,
+      spatialFilter,
+      precisionMode,
+      clippingX,
+    });
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', hash);
+      const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+      try {
+        await navigator.clipboard?.writeText(fullUrl);
+      } catch {
+        // Clipboard permission unavailable in restricted context; URL hash is still updated in address bar
+      }
+    }
+    setCopiedLink(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopiedLink(false), 2200);
+  }, [
+    viewMode,
+    sectionLine,
+    excavationDepth,
+    trenchHalfWidth,
+    showSubsurface3D,
+    spatialFilter,
+    precisionMode,
+    clippingX,
+  ]);
+
   useEffect(() => {
     if (!sectionLine) {
       setSectionReport(null);
       return;
     }
-    // Instant synchronous 60fps local EPSG:5186 update while slider moves
+    // Instant synchronous 60fps local EPSG:5186 update while depth or trench slider moves
     setSectionReport((prev) =>
       computeLocalCrossSection(
         sectionLine,
         excavationDepth,
+        trenchHalfWidth,
         undefined,
         prev?.sourceLabel ?? (conn.spatialOnline ? 'OPENAPI :8080 (EPSG:5186)' : 'STANDALONE EPSG:5186')
       )
@@ -139,7 +241,13 @@ export default function App() {
     }
     const abortCtrl = new AbortController();
     const timer = window.setTimeout(() => {
-      resolveCrossSection(sectionLine, excavationDepth, true, abortCtrl.signal).then((rep) => {
+      resolveCrossSection(
+        sectionLine,
+        excavationDepth,
+        trenchHalfWidth,
+        true,
+        abortCtrl.signal
+      ).then((rep) => {
         if (!abortCtrl.signal.aborted) {
           setSectionReport(rep);
         }
@@ -149,7 +257,7 @@ export default function App() {
       window.clearTimeout(timer);
       abortCtrl.abort();
     };
-  }, [sectionLine, excavationDepth, conn.spatialOnline]);
+  }, [sectionLine, excavationDepth, trenchHalfWidth, conn.spatialOnline]);
 
   const inspectNodeAcrossEcosystem = useCallback(
     async (node: EquipmentNode) => {
@@ -255,18 +363,30 @@ export default function App() {
     return computeLocalOriginPrecision(target.x, target.z, target.height);
   }, [selected, nodes]);
 
+  const isSubsurfaceCrossActive =
+    viewMode === 'SPLIT' && sectionLine?.label === PRESET_EXCAVATION_LINE.label;
+  const isParallelTrenchActive =
+    viewMode === 'SPLIT' && sectionLine?.label === PRESET_PARALLEL_TRENCH_LINE.label;
+  const isSpatialFilterActive =
+    viewMode === 'SPLIT' && !sectionLine && Boolean(spatialFilter);
+
   return (
     <div className="layout">
       <aside className="sidebar">
-        <header>
-          <h1>Realtime 3D Digital Twin</h1>
-          <p className="sub">4-Repo v1.5 · Subsurface 2D/3D Section &amp; RTC Precision</p>
+        <header className="brand-header">
+          <div className="brand-top">
+            <h1>Realtime 3D Digital Twin</h1>
+            <span className="ver-pill">v1.6</span>
+          </div>
+          <p className="sub">4-Repo Geospatial Control · Trench Corridor &amp; RTC 60fps</p>
         </header>
 
         <section className="card">
           <div className="row-between">
             <h2>4-Repo 생태계 연동 상태</h2>
-            <button type="button" className="mini-btn" onClick={refreshConnections}>재연결 확인</button>
+            <button type="button" className="mini-btn ghost-btn" onClick={refreshConnections}>
+              재연결 확인
+            </button>
           </div>
           <div className="eco-list">
             <div className="eco-item">
@@ -395,11 +515,12 @@ export default function App() {
             <div className="ack-row">
               <button
                 type="button"
+                className="ghost-btn"
                 onClick={() => setShowSubsurface3D((v) => !v)}
               >
                 {showSubsurface3D ? '3D 지하관로 숨김' : '3D 지하관로 투시'}
               </button>
-              <button type="button" onClick={() => setStreaming((s) => !s)}>
+              <button type="button" className="ghost-btn" onClick={() => setStreaming((s) => !s)}>
                 {streaming ? '스트림 일시정지' : '스트림 재개'}
               </button>
             </div>
@@ -460,7 +581,7 @@ export default function App() {
               )}
             </div>
           ) : (
-            <p className="hint">2D 지도에서 다각형·반경을 그려 3D 설비를 공간 필터링하거나, 개별 설비를 클릭해 정밀 좌표를 조회하세요.</p>
+            <p className="hint">상단 원클릭 시나리오 칩을 눌러 지하단면·평행굴착·공간필터를 즉시 체험하거나, 2D/3D에서 설비를 클릭하세요.</p>
           )}
         </section>
 
@@ -488,46 +609,87 @@ export default function App() {
 
       <main className="viewport">
         <div className="view-mode-bar">
-          <button
-            type="button"
-            className={viewMode === 'SPLIT' ? 'mode-btn active' : 'mode-btn'}
-            onClick={() => {
-              setViewMode('SPLIT');
-              emitUserBeacon('PAGE_VIEW', '2D·3D 분할 관제 화면', 'SPLIT_VIEW', 0, conn.spatialOnline);
-            }}
-          >
-            2D WMS · 3D 트윈 분할 연동
-          </button>
-          <button
-            type="button"
-            className={viewMode === '3D' ? 'mode-btn active' : 'mode-btn'}
-            onClick={() => {
-              setViewMode('3D');
-              emitUserBeacon('PAGE_VIEW', '3D 디지털 트윈 화면', '3D_TWIN', 0, conn.spatialOnline);
-            }}
-          >
-            3D 디지털 트윈 (Three.js)
-          </button>
-          <button
-            type="button"
-            className={viewMode === '2D' ? 'mode-btn active' : 'mode-btn'}
-            onClick={() => {
-              setViewMode('2D');
-              emitUserBeacon('PAGE_VIEW', '2D WMS 이미지 지도 화면', 'WMS_MAP', 0, conn.spatialOnline);
-            }}
-          >
-            2D 이미지 지도 (OpenLayers · GeoServer WMS)
-          </button>
-          <button
-            type="button"
-            className={viewMode === 'MONITOR' ? 'mode-btn active' : 'mode-btn'}
-            onClick={() => {
-              setViewMode('MONITOR');
-              emitUserBeacon('PAGE_VIEW', '사용자·API 로그 모니터링 콘솔', 'LOG_MONITOR', 0, conn.spatialOnline);
-            }}
-          >
-            사용자·API 로그 모니터
-          </button>
+          <div className="mode-tabs" role="tablist" aria-label="뷰포트 전환">
+            <button
+              type="button"
+              className={viewMode === 'SPLIT' ? 'mode-btn active' : 'mode-btn'}
+              onClick={() => {
+                setViewMode('SPLIT');
+                emitUserBeacon('PAGE_VIEW', '2D·3D 분할 관제 화면', 'SPLIT_VIEW', 0, conn.spatialOnline);
+              }}
+            >
+              2D WMS · 3D 트윈 분할
+            </button>
+            <button
+              type="button"
+              className={viewMode === '3D' ? 'mode-btn active' : 'mode-btn'}
+              onClick={() => {
+                setViewMode('3D');
+                emitUserBeacon('PAGE_VIEW', '3D 디지털 트윈 화면', '3D_TWIN', 0, conn.spatialOnline);
+              }}
+            >
+              3D 디지털 트윈
+            </button>
+            <button
+              type="button"
+              className={viewMode === '2D' ? 'mode-btn active' : 'mode-btn'}
+              onClick={() => {
+                setViewMode('2D');
+                emitUserBeacon('PAGE_VIEW', '2D WMS 이미지 지도 화면', 'WMS_MAP', 0, conn.spatialOnline);
+              }}
+            >
+              2D 이미지 지도 (WMS)
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'MONITOR' ? 'mode-btn active' : 'mode-btn'}
+              onClick={() => {
+                setViewMode('MONITOR');
+                emitUserBeacon('PAGE_VIEW', '사용자·API 로그 모니터링 콘솔', 'LOG_MONITOR', 0, conn.spatialOnline);
+              }}
+            >
+              사용자·API 로그 모니터
+            </button>
+          </div>
+
+          <div className="showcase-strip" aria-label="핵심 시나리오 딥링크 프리셋">
+            <span className="showcase-label">🎯 시나리오:</span>
+            <button
+              type="button"
+              className={`preset-chip ${isSubsurfaceCrossActive ? 'active-chip' : ''}`}
+              onClick={() => applyPresetScenario('subsurface')}
+            >
+              ① 사선 지하단면
+            </button>
+            <button
+              type="button"
+              className={`preset-chip ${isParallelTrenchActive ? 'active-chip' : ''}`}
+              onClick={() => applyPresetScenario('parallel')}
+            >
+              ② 평행굴착(denom=0)
+            </button>
+            <button
+              type="button"
+              className={`preset-chip ${isSpatialFilterActive ? 'active-chip' : ''}`}
+              onClick={() => applyPresetScenario('filter')}
+            >
+              ③ 2D→3D 공간필터
+            </button>
+            <button
+              type="button"
+              className={`preset-chip ${viewMode === 'MONITOR' ? 'active-chip' : ''}`}
+              onClick={() => applyPresetScenario('monitor')}
+            >
+              ④ 75% 로그관제
+            </button>
+            <button
+              type="button"
+              className={copiedLink ? 'permalink-btn copied' : 'permalink-btn'}
+              onClick={copyCurrentPermalink}
+            >
+              {copiedLink ? '✓ 뷰 링크 복사됨' : '🔗 현재 뷰 링크 복사'}
+            </button>
+          </div>
         </div>
 
         {viewMode === 'MONITOR' ? (
@@ -551,6 +713,7 @@ export default function App() {
                     matchedSet={matchedSet}
                     sectionLine={sectionLine}
                     sectionReport={sectionReport}
+                    trenchHalfWidth={trenchHalfWidth}
                     showSubsurface3D={showSubsurface3D}
                     onToggleSafetyZones={setShowSafetyZones}
                     onRefreshSafetyZones={() => syncSafetyZones(conn.spatialOnline)}
@@ -562,6 +725,10 @@ export default function App() {
               )}
               {(viewMode === '3D' || viewMode === 'SPLIT') && (
                 <div className="pane">
+                  <div className="pane-floating-badge">
+                    Three.js InstancedMesh · {metrics.fps} FPS · {metrics.drawCalls} Draw Call ·{' '}
+                    {precisionMode === 'RTC_LOCAL_ORIGIN' ? 'RTC 0.008mm' : 'Float32 Jitter'}
+                  </div>
                   <TwinCanvas
                     nodes={nodes}
                     useInstancing={useInstancing}
@@ -573,6 +740,7 @@ export default function App() {
                     matchedSet={matchedSet}
                     sectionLine={sectionLine}
                     sectionReport={sectionReport}
+                    trenchHalfWidth={trenchHalfWidth}
                     showSubsurface3D={showSubsurface3D}
                     precisionMode={precisionMode}
                     clippingX={clippingX}
@@ -587,8 +755,11 @@ export default function App() {
                 sectionLine={sectionLine}
                 report={sectionReport}
                 excavationDepth={excavationDepth}
+                trenchHalfWidth={trenchHalfWidth}
                 showSubsurface3D={showSubsurface3D}
                 onChangeExcavationDepth={setExcavationDepth}
+                onChangeTrenchHalfWidth={setTrenchHalfWidth}
+                onSelectPresetLine={handleChangeSectionLine}
                 onToggleSubsurface3D={setShowSubsurface3D}
                 onClose={() => handleChangeSectionLine(null)}
               />

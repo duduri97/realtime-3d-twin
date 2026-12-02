@@ -2,6 +2,13 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
+## [1.6.0] - 2026-12-02
+
+### Added
+- **Parallel Trench Corridor Buffer (`trenchHalfWidthMeters`) in 2D/3D & SVG Profile** (`subsurfaceSection.ts`, `SubsurfaceSectionPanel.tsx`, `Map2DPanel.tsx`, `TwinCanvas.tsx`): eliminates the `denom == 0` parallel-excavation blind spot via `segmentToSegmentDistance2D` lateral wall clearance analysis, 2D Mercator-compensated trench buffer polygons, and 3D translucent trench corridor box volumes + hazard conduit sleeves.
+- **URL Hash Deep-Link Presets & 1-Click Permalink Sharing** (`urlTwinState.ts`, `App.tsx`): supports `#preset=subsurface`, `#preset=parallel`, `#preset=filter`, `#preset=monitor` and custom state permalinks (`🔗 현재 뷰 링크 복사`).
+- **Dark Geospatial Control Room UI Publishing Redesign & Multi-Stage `Dockerfile`** (`index.html`, `styles.css`, `Dockerfile`): Pretendard Variable typography, `tabular-nums` telemetry alignment, segmented `.tool-cluster` 2D map command bar, responsive tablet/mobile breakpoints, and `nginx:1.27-alpine` production container.
+
 ## [1.5.0] - 2026-12-01
 
 ### Added

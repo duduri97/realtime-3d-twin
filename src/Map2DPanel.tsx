@@ -28,6 +28,7 @@ import {
 } from './publishedLayer';
 import {
   PRESET_EXCAVATION_LINE,
+  PRESET_PARALLEL_TRENCH_LINE,
   SYNTHETIC_SUBSURFACE_CORRIDORS,
   type CrossSectionReport,
   type SectionLine,
@@ -47,6 +48,7 @@ interface Map2DPanelProps {
   matchedSet: Set<number> | null;
   sectionLine: SectionLine | null;
   sectionReport: CrossSectionReport | null;
+  trenchHalfWidth: number;
   showSubsurface3D: boolean;
   onToggleSafetyZones: (visible: boolean) => void;
   onRefreshSafetyZones: () => void;
@@ -76,6 +78,7 @@ export function Map2DPanel({
   matchedSet,
   sectionLine,
   sectionReport,
+  trenchHalfWidth,
   showSubsurface3D,
   onToggleSafetyZones,
   onRefreshSafetyZones,
@@ -205,20 +208,28 @@ export function Map2DPanel({
 
     const corridorLayer = new VectorLayer({
       source: corridorSourceRef.current,
-      style: (feat) =>
-        new Style({
+      style: (feat) => {
+        const isParallelHazard = Boolean(feat.get('parallelHazard'));
+        return new Style({
           stroke: new Stroke({
-            color: String(feat.get('colorHex') || '#38bdf8'),
-            width: 2.2,
-            lineDash: [5, 5],
+            color: isParallelHazard ? '#fb7185' : String(feat.get('colorHex') || '#38bdf8'),
+            width: isParallelHazard ? 4.0 : 2.2,
+            lineDash: isParallelHazard ? [8, 4] : [5, 5],
           }),
-        }),
+        });
+      },
     });
 
     const sectionLayer = new VectorLayer({
       source: sectionSourceRef.current,
       style: (feat) => {
         const kind = feat.get('featureKind');
+        if (kind === 'TRENCH_BUFFER') {
+          return new Style({
+            fill: new Fill({ color: 'rgba(251, 113, 133, 0.16)' }),
+            stroke: new Stroke({ color: 'rgba(251, 113, 133, 0.68)', width: 1.5, lineDash: [4, 3] }),
+          });
+        }
         if (kind === 'HIT_POINT') {
           const risk = String(feat.get('riskLevel') || 'SAFE');
           const fillHex = risk === 'CRITICAL_STRIKE' ? '#ef4444' : risk === 'WARNING_CLEARANCE' ? '#f59e0b' : '#34d399';
@@ -237,7 +248,7 @@ export function Map2DPanel({
             fill: new Fill({ color: '#ffe4e6' }),
             stroke: new Stroke({ color: '#020617', width: 3 }),
             font: '700 11px sans-serif',
-            offsetY: -10,
+            offsetY: -12,
           }),
         });
       },
@@ -331,27 +342,55 @@ export function Map2DPanel({
   useEffect(() => {
     corridorSourceRef.current.clear();
     if (!showSubsurface3D && !sectionLine) return;
+    const hazardIds = new Set(
+      (sectionReport?.parallelCorridorHazards ?? []).map((hz) => hz.corridorId)
+    );
     for (const c of SYNTHETIC_SUBSURFACE_CORRIDORS) {
       const coords = c.waypoints.map((w) => fromLonLat([w.lon, w.lat]));
       corridorSourceRef.current.addFeature(
         new Feature({
           geometry: new LineString(coords),
           colorHex: c.colorHex,
+          parallelHazard: hazardIds.has(c.id),
         })
       );
     }
-  }, [showSubsurface3D, sectionLine]);
+  }, [showSubsurface3D, sectionLine, sectionReport]);
 
   useEffect(() => {
     if (drawMode === 'SECTION_LINE') return;
     sectionSourceRef.current.clear();
     if (!sectionLine) return;
+
+    const pStart = fromLonLat(sectionLine.startLonLat);
+    const pEnd = fromLonLat(sectionLine.endLonLat);
+    const dx = pEnd[0] - pStart[0];
+    const dy = pEnd[1] - pStart[1];
+    const segLen = Math.hypot(dx, dy);
+
+    // Render 2D trench excavation buffer band (scaled for Web Mercator sec(lat), with minimum visual visibility)
+    if (segLen > 0.1) {
+      const cosLat = Math.max(0.2, Math.cos((sectionLine.startLonLat[1] * Math.PI) / 180));
+      const mercatorOffset = Math.max(8, (trenchHalfWidth / cosLat) * 6.5);
+      const nx = (-dy / segLen) * mercatorOffset;
+      const ny = (dx / segLen) * mercatorOffset;
+      sectionSourceRef.current.addFeature(
+        new Feature({
+          geometry: new Polygon([[
+            [pStart[0] + nx, pStart[1] + ny],
+            [pEnd[0] + nx, pEnd[1] + ny],
+            [pEnd[0] - nx, pEnd[1] - ny],
+            [pStart[0] - nx, pStart[1] - ny],
+            [pStart[0] + nx, pStart[1] + ny],
+          ]]),
+          featureKind: 'TRENCH_BUFFER',
+        })
+      );
+    }
+
     sectionSourceRef.current.addFeature(
       new Feature({
-        geometry: new LineString([
-          fromLonLat(sectionLine.startLonLat),
-          fromLonLat(sectionLine.endLonLat),
-        ]),
+        geometry: new LineString([pStart, pEnd]),
         featureKind: 'CUT_LINE',
         label: sectionLine.label,
       })
@@ -367,7 +406,7 @@ export function Map2DPanel({
         );
       }
     }
-  }, [sectionLine, sectionReport, drawMode]);
+  }, [sectionLine, sectionReport, trenchHalfWidth, drawMode]);
 
   useEffect(() => {
     const src = equipSourceRef.current;
@@ -544,136 +583,168 @@ export function Map2DPanel({
     setDrawMode((prev) => (prev === target ? 'NONE' : target));
   };
 
+  const parallelCount = sectionReport?.parallelCorridorHazards?.length ?? 0;
+
   return (
     <div className="map2d-wrap">
       <div className="map2d-toolbar">
-        <select aria-label="배경지도 선택" value={baseStyle} onChange={(e) => setBaseStyle(e.target.value as 'DARK' | 'OSM')}>
-          <option value="DARK">배경: Dark 관제지도</option>
-          <option value="OSM">배경: OSM 일반지도</option>
-        </select>
+        <div className="tool-cluster" role="group" aria-label="배경 및 WMS 레이어 설정">
+          <select aria-label="배경지도 선택" value={baseStyle} onChange={(e) => setBaseStyle(e.target.value as 'DARK' | 'OSM')}>
+            <option value="DARK">Dark 관제지도</option>
+            <option value="OSM">OSM 일반지도</option>
+          </select>
 
-        <select aria-label="WMS 서버 소스 선택" value={wmsMode} onChange={(e) => setWmsMode(e.target.value as WmsMode)}>
-          <option value="AUTO_8080">WMS: Built-in (:8080/geoserver/spatial/wms)</option>
-          <option value="GEOSERVER_8600">WMS: Docker GeoServer (:8600/geoserver/spatial/wms)</option>
-          <option value="OFFLINE_CANVAS">WMS: Offline 래스터 시뮬레이터</option>
-        </select>
+          <select aria-label="WMS 서버 소스 선택" value={wmsMode} onChange={(e) => setWmsMode(e.target.value as WmsMode)}>
+            <option value="AUTO_8080">WMS :8080 (Built-in)</option>
+            <option value="GEOSERVER_8600">WMS :8600 (GeoServer)</option>
+            <option value="OFFLINE_CANVAS">WMS Offline 래스터</option>
+          </select>
 
-        <label className="chk">
-          <input type="checkbox" checked={wmsVisible} onChange={(e) => setWmsVisible(e.target.checked)} />
-          WMS 레이어
-        </label>
+          <label className="chk">
+            <input type="checkbox" checked={wmsVisible} onChange={(e) => setWmsVisible(e.target.checked)} />
+            WMS
+          </label>
 
-        <label className="chk">
-          투명도
-          <input
-            aria-label="WMS 투명도"
-            type="range"
-            min={0.1}
-            max={1}
-            step={0.05}
-            value={wmsOpacity}
-            onChange={(e) => setWmsOpacity(Number(e.target.value))}
-          />
-        </label>
+          <label className="chk">
+            투명도
+            <input
+              aria-label="WMS 투명도"
+              type="range"
+              min={0.1}
+              max={1}
+              step={0.05}
+              value={wmsOpacity}
+              onChange={(e) => setWmsOpacity(Number(e.target.value))}
+            />
+          </label>
+        </div>
 
-        <label className="chk">
-          <input type="checkbox" checked={equipVisible} onChange={(e) => setEquipVisible(e.target.checked)} />
-          센서 피처
-        </label>
+        <div className="tool-cluster" role="group" aria-label="피처 및 QA 안전구역">
+          <label className="chk">
+            <input type="checkbox" checked={equipVisible} onChange={(e) => setEquipVisible(e.target.checked)} />
+            센서
+          </label>
 
-        <label className="chk">
-          <input
-            type="checkbox"
-            checked={showSafetyZones}
-            onChange={(e) => onToggleSafetyZones(e.target.checked)}
-          />
-          QA 안전구역 ({safetyZones.sourceLabel})
-        </label>
+          <label className="chk">
+            <input
+              type="checkbox"
+              checked={showSafetyZones}
+              onChange={(e) => onToggleSafetyZones(e.target.checked)}
+            />
+            QA 안전구역
+          </label>
 
-        <button type="button" className="mini-btn" onClick={onRefreshSafetyZones}>
-          안전구역 동기화
-        </button>
+          <button type="button" className="mini-btn ghost-btn" onClick={onRefreshSafetyZones}>
+            동기화
+          </button>
+        </div>
 
-        <button
-          type="button"
-          className={`mini-btn ${drawMode === 'FILTER_POLYGON' ? 'active-btn' : ''}`}
-          onClick={() => toggleDrawMode('FILTER_POLYGON')}
-        >
-          {drawMode === 'FILTER_POLYGON' ? '다각형 그리기 중...' : '다각형 3D필터'}
-        </button>
-
-        <button
-          type="button"
-          className={`mini-btn ${drawMode === 'FILTER_RADIUS' ? 'active-btn' : ''}`}
-          onClick={() => toggleDrawMode('FILTER_RADIUS')}
-        >
-          {drawMode === 'FILTER_RADIUS' ? '반경 드래그 중...' : '반경 3D필터'}
-        </button>
-
-        <button
-          type="button"
-          className="mini-btn"
-          onClick={() => {
-            setDrawMode('NONE');
-            onChangeSpatialFilter(PRESET_CORE_FILTER);
-          }}
-        >
-          샘플 영역필터
-        </button>
-
-        <button
-          type="button"
-          className={`mini-btn ${drawMode === 'SECTION_LINE' ? 'active-btn' : ''}`}
-          onClick={() => toggleDrawMode('SECTION_LINE')}
-        >
-          {drawMode === 'SECTION_LINE' ? '절단선 2점 클릭 중...' : '절단선 A-B 그리기'}
-        </button>
-
-        <button
-          type="button"
-          className={`mini-btn ${sectionLine ? 'active-btn' : ''}`}
-          onClick={() => {
-            setDrawMode('NONE');
-            onChangeSectionLine(sectionLine ? null : PRESET_EXCAVATION_LINE);
-          }}
-        >
-          {sectionLine ? '지하단면 해제' : '샘플 지하단면'}
-        </button>
-
-        {spatialFilter && (
+        <div className="tool-cluster" role="group" aria-label="2D-3D 공간필터 및 지하단면 도구">
           <button
             type="button"
-            className="mini-btn active-btn"
+            className={`mini-btn ${drawMode === 'FILTER_POLYGON' ? 'active-btn' : ''}`}
+            onClick={() => toggleDrawMode('FILTER_POLYGON')}
+          >
+            {drawMode === 'FILTER_POLYGON' ? '다각형 클릭 중...' : '다각형 3D필터'}
+          </button>
+
+          <button
+            type="button"
+            className={`mini-btn ${drawMode === 'FILTER_RADIUS' ? 'active-btn' : ''}`}
+            onClick={() => toggleDrawMode('FILTER_RADIUS')}
+          >
+            {drawMode === 'FILTER_RADIUS' ? '반경 드래그 중...' : '반경 3D필터'}
+          </button>
+
+          <button
+            type="button"
+            className={`mini-btn ${drawMode === 'SECTION_LINE' ? 'active-btn' : ''}`}
+            onClick={() => toggleDrawMode('SECTION_LINE')}
+          >
+            {drawMode === 'SECTION_LINE' ? '절단선 2점 클릭...' : '절단선 A-B'}
+          </button>
+
+          <button
+            type="button"
+            className={`mini-btn ${sectionLine?.label === PRESET_EXCAVATION_LINE.label ? 'active-btn' : ''}`}
             onClick={() => {
               setDrawMode('NONE');
-              onChangeSpatialFilter(null);
+              onChangeSectionLine(
+                sectionLine?.label === PRESET_EXCAVATION_LINE.label ? null : PRESET_EXCAVATION_LINE
+              );
             }}
           >
-            필터 해제 ({matchedSet ? matchedSet.size : 0}대)
+            사선 단면
           </button>
-        )}
 
-        <button type="button" className="mini-btn" onClick={resetExtent}>초기 영역</button>
-        <button
-          type="button"
-          className={`mini-btn ${drawMode === 'MEASURE' ? 'active-btn' : ''}`}
-          onClick={() => toggleDrawMode('MEASURE')}
-        >
-          {drawMode === 'MEASURE' ? '거리측정 종료' : '거리 측정'}
-        </button>
-        {measuredText && (
-          <button type="button" className="mini-btn" onClick={clearMeasure}>
-            측정값: {measuredText} (초기화)
+          <button
+            type="button"
+            className={`mini-btn ${sectionLine?.label === PRESET_PARALLEL_TRENCH_LINE.label ? 'active-btn' : ''}`}
+            onClick={() => {
+              setDrawMode('NONE');
+              onChangeSectionLine(
+                sectionLine?.label === PRESET_PARALLEL_TRENCH_LINE.label ? null : PRESET_PARALLEL_TRENCH_LINE
+              );
+            }}
+          >
+            평행 단면(denom=0)
           </button>
-        )}
+
+          {spatialFilter && (
+            <button
+              type="button"
+              className="mini-btn active-btn"
+              onClick={() => {
+                setDrawMode('NONE');
+                onChangeSpatialFilter(null);
+              }}
+            >
+              필터 해제 ({matchedSet ? matchedSet.size : 0}대)
+            </button>
+          )}
+        </div>
+
+        <div className="tool-cluster" role="group" aria-label="측정 및 시점 제어">
+          <button
+            type="button"
+            className={`mini-btn ghost-btn ${drawMode === 'MEASURE' ? 'active-btn' : ''}`}
+            onClick={() => toggleDrawMode('MEASURE')}
+          >
+            {drawMode === 'MEASURE' ? '측정 종료' : '거리 측정'}
+          </button>
+          <button type="button" className="mini-btn ghost-btn" onClick={resetExtent}>
+            초기 영역
+          </button>
+          <button
+            type="button"
+            className="mini-btn ghost-btn"
+            onClick={() => {
+              setDrawMode('NONE');
+              onChangeSpatialFilter(PRESET_CORE_FILTER);
+            }}
+          >
+            샘플 필터
+          </button>
+          {measuredText && (
+            <button type="button" className="mini-btn active-btn" onClick={clearMeasure}>
+              {measuredText} ×
+            </button>
+          )}
+        </div>
       </div>
 
       <div ref={mapElRef} className="map2d-canvas" />
 
       <div className="map2d-hud">
-        <span>CRS: EPSG:3857 (표시 EPSG:4326)</span>
+        <span>EPSG:3857 (표시 WGS84)</span>
         <span>좌표: {cursorCoord}</span>
         <span>Zoom: {zoomLevel}</span>
+        {sectionLine && (
+          <span>
+            트렌치 반폭: ±{trenchHalfWidth.toFixed(1)}m
+            {parallelCount > 0 ? ` · 평행위험 ${parallelCount}건` : ''}
+          </span>
+        )}
         {spatialFilter && (
           <span>
             공간필터: {spatialFilter.label} ({matchedSet ? matchedSet.size : 0}대)
