@@ -19,7 +19,7 @@ export interface RestoredTwinUrlState {
   clippingX?: number;
   replayMode?: boolean;
   replayTick?: number;
-  monitorTab?: 'SUMMARY' | 'HISTORY' | 'ARCHIVE' | 'RECONCILE';
+  monitorTab?: 'SUMMARY' | 'HISTORY' | 'ARCHIVE' | 'RECONCILE' | 'AUTH';
 }
 
 export function parseTwinUrlHash(hash: string): RestoredTwinUrlState {
@@ -75,6 +75,13 @@ export function parseTwinUrlHash(hash: string): RestoredTwinUrlState {
       viewMode: 'MONITOR',
       replayMode: false,
       monitorTab: 'RECONCILE',
+    };
+  }
+  if (preset === 'auth') {
+    return {
+      viewMode: 'MONITOR',
+      replayMode: false,
+      monitorTab: 'AUTH',
     };
   }
 

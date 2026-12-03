@@ -545,9 +545,9 @@ export default function App() {
         <header className="brand-header">
           <div className="brand-top">
             <h1>Realtime 3D Digital Twin</h1>
-            <span className="ver-pill">v1.9</span>
+            <span className="ver-pill">v2.0</span>
           </div>
-          <p className="sub">2D↔3D Camera Sync · MVT · Replay &amp; Reconcile</p>
+          <p className="sub">2D↔3D Sync · Unified Auth/PII Crypto · MVT · Replay</p>
         </header>
 
         <section className="card">

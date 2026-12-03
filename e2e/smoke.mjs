@@ -6,6 +6,7 @@ const scenarios = [
   { hash: '#preset=parallel', expectText: '[평행 복도 버퍼 감지]' },
   { hash: '#preset=replay', expectText: 'INCIDENT REPLAY' },
   { hash: '#preset=reconcile', expectText: '서킷브레이커 즉시 테스트' },
+  { hash: '#preset=auth', expectText: 'IV 재암호화' },
 ];
 
 const browser = await chromium.launch({ headless: true });

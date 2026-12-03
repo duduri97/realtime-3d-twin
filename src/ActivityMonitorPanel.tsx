@@ -12,8 +12,9 @@ import {
   type ReconcileRunSummary,
   type ReconcileScenario,
 } from './reconcileClient';
+import { AuthSecurityTab } from './AuthSecurityTab';
 
-export type MonitorTab = 'SUMMARY' | 'HISTORY' | 'ARCHIVE' | 'RECONCILE';
+export type MonitorTab = 'SUMMARY' | 'HISTORY' | 'ARCHIVE' | 'RECONCILE' | 'AUTH';
 
 interface ActivityMonitorPanelProps {
   spatialOnline: boolean;
@@ -144,6 +145,17 @@ export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline, initialTab }
             onClick={() => setActiveTab('RECONCILE')}
           >
             4. 동기화 스케줄러 &amp; 서킷브레이커
+          </button>
+          <button
+            type="button"
+            id="mon-tab-auth"
+            role="tab"
+            aria-controls="mon-panel-auth"
+            aria-selected={activeTab === 'AUTH'}
+            className={activeTab === 'AUTH' ? 'mon-tab active' : 'mon-tab'}
+            onClick={() => setActiveTab('AUTH')}
+          >
+            5. 통합 인증 (ID/PW·SSO·OTP) &amp; 암복호화
           </button>
         </div>
 
@@ -484,6 +496,7 @@ export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline, initialTab }
           </section>
         </div>
       )}
+      {activeTab === 'AUTH' && <AuthSecurityTab spatialOnline={spatialOnline} />}
     </div>
   );
 }

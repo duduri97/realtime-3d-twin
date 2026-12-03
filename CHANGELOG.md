@@ -2,6 +2,13 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
+## [2.0.0] - 2026-12-03
+
+### Added
+- **Unified Auth (`ID/PW` · `SSO` · `Email OTP`) & PII Cryptography Inspector Tab** (`AuthSecurityTab`, `authClient.ts`, `#preset=auth`):
+  - Interactive 5th monitor tab testing 5-failure lockout & shadow anti-enumeration counter, single-use SSO nonce replay rejection (`409`), Mock-Inbox 6-digit scoped HMAC Email OTP (60s cooldown + 1-time consume), and live `auth_accounts` AES-256-GCM IV rotation vs invariant HMAC Blind Index (works in both Live `:8080` and GitHub Pages Web Crypto `STANDALONE` modes).
+  - Expanded Playwright Chromium E2E smoke gate to cover `#preset=auth`.
+
 ## [1.9.0] - 2026-12-03
 
 ### Added
