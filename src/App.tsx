@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TwinCanvas, type RenderMetrics } from './TwinCanvas';
 import { Map2DPanel } from './Map2DPanel';
-import { ActivityMonitorPanel } from './ActivityMonitorPanel';
+import { ActivityMonitorPanel, type MonitorTab } from './ActivityMonitorPanel';
 import {
   createEquipmentGrid,
   stepTelemetry,
@@ -99,6 +99,7 @@ export default function App() {
   const [workerActive, setWorkerActive] = useState(false);
   const [sseLive, setSseLive] = useState(false);
   const [sseEvents, setSseEvents] = useState(0);
+  const [monitorTab, setMonitorTab] = useState<MonitorTab>(initialUrlState.monitorTab ?? 'SUMMARY');
   const [copiedLink, setCopiedLink] = useState(false);
 
   const [revision, setRevision] = useState(0);
@@ -133,6 +134,7 @@ export default function App() {
       if (next.clippingX !== undefined) setClippingX(next.clippingX);
       if (next.replayMode !== undefined) setReplayMode(next.replayMode);
       if (next.replayTick !== undefined) setReplayTick(next.replayTick);
+      if (next.monitorTab !== undefined) setMonitorTab(next.monitorTab);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => {
@@ -344,6 +346,8 @@ export default function App() {
     es.addEventListener('SYSTEM_READY', onEvent);
     es.addEventListener('SECURITY_ALERT', onEvent);
     es.addEventListener('CACHE_INVALIDATE', onEvent);
+    es.addEventListener('RECONCILE_COMPLETED', onEvent);
+    es.addEventListener('RECONCILE_HALTED', onEvent);
     es.onmessage = onEvent;
     return () => {
       es.close();
@@ -493,9 +497,9 @@ export default function App() {
         <header className="brand-header">
           <div className="brand-top">
             <h1>Realtime 3D Digital Twin</h1>
-            <span className="ver-pill">v1.7</span>
+            <span className="ver-pill">v1.8</span>
           </div>
-          <p className="sub">4-Repo Geospatial Control · MVT · 60-Tick Replay &amp; Web Worker</p>
+          <p className="sub">4-Repo Geospatial Control · MVT · Replay &amp; Reconcile</p>
         </header>
 
         <section className="card">
@@ -827,6 +831,7 @@ export default function App() {
           <ActivityMonitorPanel
             spatialOnline={conn.spatialOnline}
             sqlLabOnline={conn.sqlLabOnline}
+            initialTab={monitorTab}
           />
         ) : (
           <>

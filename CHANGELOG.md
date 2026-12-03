@@ -2,6 +2,11 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
+## [1.8.0] - 2026-12-03
+
+### Added
+- **Reconciliation Scheduler & Blast-Radius Circuit Breaker Tab (`ActivityMonitorPanel`, `#preset=reconcile`)**: interactive 4th monitor tab testing Dry-Run diff planning (`REGISTER/UPDATE/STOP/RESTORE/TOUCH`), PII-masked audit tables, empty-source & >20% mass-deactivation circuit breakers, and Partial Unique Index lock contention (`Dual-Mode`: live `:8080` + standalone), plus Playwright E2E coverage in `e2e/smoke.mjs`.
+
 ## [1.7.0] - 2026-12-02
 
 ### Added

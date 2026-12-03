@@ -7,16 +7,22 @@ import {
   type MonitorDashboardData,
   type PruningReportData,
 } from './ecosystemClient';
+import {
+  runReconciliationCycle,
+  type ReconcileRunSummary,
+  type ReconcileScenario,
+} from './reconcileClient';
+
+export type MonitorTab = 'SUMMARY' | 'HISTORY' | 'ARCHIVE' | 'RECONCILE';
 
 interface ActivityMonitorPanelProps {
   spatialOnline: boolean;
   sqlLabOnline: boolean;
+  initialTab?: MonitorTab;
 }
 
-type MonitorTab = 'SUMMARY' | 'HISTORY' | 'ARCHIVE';
-
-export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline }: ActivityMonitorPanelProps) {
-  const [activeTab, setActiveTab] = useState<MonitorTab>('SUMMARY');
+export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline, initialTab }: ActivityMonitorPanelProps) {
+  const [activeTab, setActiveTab] = useState<MonitorTab>(initialTab ?? 'SUMMARY');
   const [channelFilter, setChannelFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [keyword, setKeyword] = useState('');
@@ -26,6 +32,15 @@ export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline }: ActivityMo
   const [simRows, setSimRows] = useState(20000);
   const [pruneReport, setPruneReport] = useState<PruningReportData | null>(null);
   const [simBusy, setSimBusy] = useState(false);
+
+  const [reconcileDryRun, setReconcileDryRun] = useState(true);
+  const [reconcileScenario, setReconcileScenario] = useState<ReconcileScenario>('NORMAL');
+  const [reconcileRuns, setReconcileRuns] = useState<ReconcileRunSummary[]>([]);
+  const [reconcileBusy, setReconcileBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
 
   // Monotonic sequence guard against out-of-order async responses
   const requestSeqRef = useRef(0);
@@ -58,6 +73,17 @@ export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline }: ActivityMo
       setPruneReport(rep);
     } finally {
       setSimBusy(false);
+    }
+  };
+
+  const handleRunReconcile = async (scenarioOverride?: ReconcileScenario) => {
+    const sc = scenarioOverride ?? reconcileScenario;
+    setReconcileBusy(true);
+    try {
+      const run = await runReconciliationCycle(reconcileDryRun, sc, spatialOnline);
+      setReconcileRuns((prev) => [run, ...prev].slice(0, 12));
+    } finally {
+      setReconcileBusy(false);
     }
   };
 
@@ -107,6 +133,17 @@ export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline }: ActivityMo
             onClick={() => setActiveTab('ARCHIVE')}
           >
             3. 75% 프루닝 아카이버 &amp; 에러 클러스터
+          </button>
+          <button
+            type="button"
+            id="mon-tab-reconcile"
+            role="tab"
+            aria-controls="mon-panel-reconcile"
+            aria-selected={activeTab === 'RECONCILE'}
+            className={activeTab === 'RECONCILE' ? 'mon-tab active' : 'mon-tab'}
+            onClick={() => setActiveTab('RECONCILE')}
+          >
+            4. 동기화 스케줄러 &amp; 서킷브레이커
           </button>
         </div>
 
@@ -343,6 +380,107 @@ export function ActivityMonitorPanel({ spatialOnline, sqlLabOnline }: ActivityMo
                 </li>
               ))}
             </ul>
+          </section>
+        </div>
+      )}
+
+      {activeTab === 'RECONCILE' && (
+        <div role="tabpanel" id="mon-panel-reconcile" aria-labelledby="mon-tab-reconcile" className="mon-grid">
+          <section className="mon-card span-2">
+            <h3>2단계 마스터 동기화 스케줄러 · Dry-Run &amp; Blast-Radius 서킷브레이커 (v1.8)</h3>
+            <p className="hint">
+              PostgreSQL Partial Unique Index 분산 락(<code>WHERE row_type=&apos;RUN&apos; AND status=&apos;RUNNING&apos;</code>) + Stale Reaper,
+              Zero-I/O 순수 함수 Diff Planner(<code>REGISTER/UPDATE/STOP/RESTORE/TOUCH</code>), 그리고 원천 0건·대량 비활성화(&gt;20%) 자동 중단 서킷브레이커를 검증합니다.
+            </p>
+
+            <div className="archive-controls">
+              <label className="chk" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={reconcileDryRun}
+                  onChange={(e) => setReconcileDryRun(e.target.checked)}
+                />
+                Dry-Run (실테이블 변경 없이 감사 Diff만 기록)
+              </label>
+
+              <select
+                aria-label="동기화 시나리오 선택"
+                value={reconcileScenario}
+                onChange={(e) => setReconcileScenario(e.target.value as ReconcileScenario)}
+              >
+                <option value="NORMAL">정상 델타 동기화 (REG/UPD/STOP/RESTORE/TOUCH)</option>
+                <option value="EMPTY_SOURCE">서킷브레이커 ① 원천 0건 반환 → HALTED</option>
+                <option value="MASS_STOP">서킷브레이커 ② 대량 비활성화(&gt;20%) → HALTED</option>
+                <option value="LOCK_CONTENTION">분산 락 경합 (Partial Unique Index) → SKIPPED</option>
+              </select>
+
+              <button type="button" disabled={reconcileBusy} onClick={() => handleRunReconcile()}>
+                {reconcileBusy ? '동기화 계획 산출 중...' : '스케줄 사이클 실행'}
+              </button>
+              <button type="button" className="ghost-btn" disabled={reconcileBusy} onClick={() => handleRunReconcile('MASS_STOP')}>
+                서킷브레이커 즉시 테스트
+              </button>
+            </div>
+
+            {reconcileRuns.length > 0 && (
+              <div className="prune-result" style={{ marginTop: 14 }}>
+                <div>
+                  최근 실행 <strong>#{reconcileRuns[0].executionSn}</strong> · 모드:{' '}
+                  <strong>{reconcileRuns[0].dryRun ? 'DRY-RUN (MOCK)' : 'LIVE'}</strong> · 시나리오:{' '}
+                  <code>{reconcileRuns[0].scenario}</code> · 결과:{' '}
+                  <span className={reconcileRuns[0].overallStatus === 'DONE' ? 'badge-ok' : 'badge-err'}>
+                    {reconcileRuns[0].overallStatus}
+                  </span>
+                  {reconcileRuns[0].stage2ShortCircuited && ' (Stage 2 단락 중단)'}
+                </div>
+                {reconcileRuns[0].stage1Zone?.haltReason && (
+                  <div className="mono" style={{ color: '#fda4af' }}>
+                    [Stage 1 HALT] {reconcileRuns[0].stage1Zone.haltReason}
+                  </div>
+                )}
+                {reconcileRuns[0].stage2Equipment && (
+                  <>
+                    <div>
+                      Stage 2 Diff: <strong>REGISTER {reconcileRuns[0].stage2Equipment.registerCount}</strong> ·{' '}
+                      <strong>UPDATE {reconcileRuns[0].stage2Equipment.updateCount}</strong> ·{' '}
+                      <strong>STOP {reconcileRuns[0].stage2Equipment.stopCount}</strong> ·{' '}
+                      <strong>RESTORE {reconcileRuns[0].stage2Equipment.restoreCount}</strong> ·{' '}
+                      <strong>TOUCH(워터마크) {reconcileRuns[0].stage2Equipment.touchCount}</strong> ·{' '}
+                      영향 권한 <strong>{reconcileRuns[0].stage2Equipment.affectedRoleBindings}건</strong>
+                    </div>
+                    {reconcileRuns[0].stage2Equipment.haltReason && (
+                      <div className="mono" style={{ color: '#fda4af' }}>
+                        [Stage 2 HALT] {reconcileRuns[0].stage2Equipment.haltReason}
+                      </div>
+                    )}
+                    {reconcileRuns[0].stage2Equipment.sampleDiffs.length > 0 && (
+                      <div className="table-scroll" style={{ marginTop: 8 }}>
+                        <table className="mon-table">
+                          <thead>
+                            <tr>
+                              <th>Asset ID</th>
+                              <th>Transition</th>
+                              <th>Revoked Roles</th>
+                              <th>Masked Audit Diff (PII Redacted)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {reconcileRuns[0].stage2Equipment.sampleDiffs.map((d) => (
+                              <tr key={`${d.assetId}-${d.transition}`}>
+                                <td className="mono">{d.assetId}</td>
+                                <td><span className={d.transition === 'STOP' ? 'badge-err' : 'badge-ok'}>{d.transition}</span></td>
+                                <td>{d.affectedRoleBindings}건</td>
+                                <td className="mono">{d.maskedDiffSummary}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </section>
         </div>
       )}

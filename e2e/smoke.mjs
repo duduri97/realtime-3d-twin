@@ -5,6 +5,7 @@ const scenarios = [
   { hash: '#preset=subsurface', expectText: 'SUBSURFACE SECTION' },
   { hash: '#preset=parallel', expectText: '[평행 복도 버퍼 감지]' },
   { hash: '#preset=replay', expectText: 'INCIDENT REPLAY' },
+  { hash: '#preset=reconcile', expectText: '서킷브레이커 즉시 테스트' },
 ];
 
 const browser = await chromium.launch({ headless: true });
@@ -21,8 +22,7 @@ try {
   }
 
   if (pageErrors.length > 0) {
-    console.error('Unhandled page errors:', pageErrors);
-    process.exit(1);
+    throw new Error(`Unhandled page errors: ${pageErrors.join(' | ')}`);
   }
   console.log('ALL PLAYWRIGHT E2E SMOKE CHECKS PASSED (0 page errors)');
 } finally {
