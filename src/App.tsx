@@ -41,6 +41,7 @@ import {
 } from './subsurfaceSection';
 import { SubsurfaceSectionPanel } from './SubsurfaceSectionPanel';
 import { IncidentReplayDock } from './IncidentReplayDock';
+import { trackPortfolioAction } from './portfolioAnalytics';
 import {
   REPLAY_MAX_TICK,
   applyReplayTick,
@@ -253,6 +254,8 @@ export default function App() {
       setReplayMode(Boolean(parsed.replayMode));
       if (parsed.replayTick !== undefined) setReplayTick(parsed.replayTick);
       setReplayPlaying(preset === 'replay');
+      trackPortfolioAction('twin_preset_selected', preset);
+      if (preset === 'replay') trackPortfolioAction('twin_replay_started');
       if (typeof window !== 'undefined') {
         window.history.replaceState(null, '', `#preset=${preset}`);
       }
@@ -339,6 +342,7 @@ export default function App() {
     async (node: EquipmentNode) => {
       const seq = ++inspectSeqRef.current;
       setSelected(node);
+      trackPortfolioAction('twin_equipment_selected');
       setFocusIndex(node.index);
       emitUserBeacon('CLICK', '설비 상세 포커싱 조회', node.id, 0, conn.spatialOnline);
 
@@ -980,7 +984,10 @@ export default function App() {
                   setReplayPlaying(false);
                   setReplayTick(nextTick);
                 }}
-                onTogglePlay={() => setReplayPlaying((p) => !p)}
+                onTogglePlay={() => {
+                  if (!replayPlaying) trackPortfolioAction('twin_replay_started');
+                  setReplayPlaying(!replayPlaying);
+                }}
                 onClose={() => {
                   setReplayPlaying(false);
                   setReplayMode(false);

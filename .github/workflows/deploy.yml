@@ -29,6 +29,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+        env:
+          VITE_PORTFOLIO_ANALYTICS_URL: https://portfolio-demo-analytics.duduri97-portfolio.workers.dev/event
       - name: Playwright Headless Chromium E2E Smoke Check
         run: |
           npm install --no-save playwright
