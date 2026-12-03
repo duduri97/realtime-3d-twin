@@ -36,6 +36,7 @@ import {
   type CrossSectionReport,
   type SectionLine,
 } from './subsurfaceSection';
+import { clamp, MAX_RES_3857, MIN_RES_3857, type SharedCameraView } from './cameraSync';
 
 export type WmsMode = 'AUTO_8080' | 'MVT_VECTOR_8080' | 'GEOSERVER_8600' | 'OFFLINE_CANVAS';
 type DrawMode = 'NONE' | 'MEASURE' | 'FILTER_POLYGON' | 'FILTER_RADIUS' | 'SECTION_LINE';
@@ -53,6 +54,9 @@ interface Map2DPanelProps {
   sectionReport: CrossSectionReport | null;
   trenchHalfWidth: number;
   showSubsurface3D: boolean;
+  sharedCamera: SharedCameraView;
+  cameraSyncEnabled: boolean;
+  onCameraChange2D: (lon: number, lat: number, resolutionMpp: number, rotationRad: number) => void;
   onToggleSafetyZones: (visible: boolean) => void;
   onRefreshSafetyZones: () => void;
   onChangeSpatialFilter: (filter: SpatialFilterPolygon | null) => void;
@@ -83,6 +87,9 @@ export function Map2DPanel({
   sectionReport,
   trenchHalfWidth,
   showSubsurface3D,
+  sharedCamera,
+  cameraSyncEnabled,
+  onCameraChange2D,
   onToggleSafetyZones,
   onRefreshSafetyZones,
   onChangeSpatialFilter,
@@ -120,6 +127,10 @@ export function Map2DPanel({
   onSelectNodeRef.current = onSelectNode;
   const onChangeSectionLineRef = useRef(onChangeSectionLine);
   onChangeSectionLineRef.current = onChangeSectionLine;
+  const onCameraChange2DRef = useRef(onCameraChange2D);
+  onCameraChange2DRef.current = onCameraChange2D;
+  const applyingExternalCameraRef = useRef(false);
+  const initialCameraRef = useRef(sharedCamera);
 
   useEffect(() => {
     if (spatialOnline && wmsMode === 'OFFLINE_CANVAS') {
@@ -285,12 +296,17 @@ export function Map2DPanel({
       },
     });
 
+    const initCam = initialCameraRef.current;
+    const initCosLat = Math.max(0.2, Math.cos((initCam.lat * Math.PI) / 180));
+    const initRes3857 = clamp(initCam.resolutionMpp / initCosLat, MIN_RES_3857, MAX_RES_3857);
+
     const map = new Map({
       target: mapElRef.current,
       layers: [darkLayer, osmLayer, wmsLayer, mvtLayer, corridorLayer, safetyZoneLayer, filterLayer, equipLayer, sectionLayer, measureLayer],
       view: new View({
-        center: fromLonLat(SEOUL_ANCHOR),
-        zoom: 15,
+        center: fromLonLat([initCam.lon, initCam.lat]),
+        resolution: initRes3857,
+        rotation: initCam.rotationRad,
       }),
     });
 
@@ -299,9 +315,28 @@ export function Map2DPanel({
       setCursorCoord(`${lon.toFixed(5)}, ${lat.toFixed(5)}`);
     });
 
+    let cameraRafId = 0;
+    const emitCameraToParent = () => {
+      if (applyingExternalCameraRef.current || cameraRafId !== 0) return;
+      cameraRafId = window.requestAnimationFrame(() => {
+        cameraRafId = 0;
+        if (applyingExternalCameraRef.current) return;
+        const view = map.getView();
+        const center = view.getCenter();
+        const res = view.getResolution();
+        if (!center || !res) return;
+        const [lon, lat] = toLonLat(center);
+        const mpp = res * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+        onCameraChange2DRef.current(lon, lat, mpp, view.getRotation() || 0);
+      });
+    };
+
     map.getView().on('change:resolution', () => {
       setZoomLevel(Math.round((map.getView().getZoom() || 15) * 10) / 10);
+      emitCameraToParent();
     });
+    map.getView().on('change:center', emitCameraToParent);
+    map.getView().on('change:rotation', emitCameraToParent);
 
     map.on('singleclick', (evt) => {
       if (drawRef.current) return;
@@ -326,10 +361,29 @@ export function Map2DPanel({
     resizeObserver.observe(mapElRef.current);
 
     return () => {
+      if (cameraRafId !== 0) window.cancelAnimationFrame(cameraRafId);
       resizeObserver.disconnect();
       map.setTarget(undefined);
     };
   }, []);
+
+  // Apply external 3D -> 2D camera sync without triggering feedback echo
+  useEffect(() => {
+    if (!cameraSyncEnabled || sharedCamera.source === '2D' || sharedCamera.version === 0) return;
+    const map = mapRef.current;
+    if (!map) return;
+    const view = map.getView();
+    const cosLat = Math.max(0.2, Math.cos((sharedCamera.lat * Math.PI) / 180));
+    const targetRes = clamp(sharedCamera.resolutionMpp / cosLat, MIN_RES_3857, MAX_RES_3857);
+    applyingExternalCameraRef.current = true;
+    try {
+      view.setCenter(fromLonLat([sharedCamera.lon, sharedCamera.lat]));
+      view.setResolution(targetRes);
+      view.setRotation(sharedCamera.rotationRad);
+    } finally {
+      applyingExternalCameraRef.current = false;
+    }
+  }, [sharedCamera, cameraSyncEnabled]);
 
   useEffect(() => {
     baseDarkRef.current?.setVisible(baseStyle === 'DARK');

@@ -14,6 +14,11 @@ import {
   type CrossSectionReport,
   type SectionLine,
 } from './subsurfaceSection';
+import {
+  cameraViewToThreePose,
+  threePoseToOl2D,
+  type SharedCameraView,
+} from './cameraSync';
 
 export interface RenderMetrics {
   fps: number;
@@ -36,6 +41,9 @@ interface TwinCanvasProps {
   showSubsurface3D: boolean;
   precisionMode: PrecisionMode;
   clippingX: number;
+  sharedCamera: SharedCameraView;
+  cameraSyncEnabled: boolean;
+  onCameraChange3D: (lon: number, lat: number, resolutionMpp: number, rotationRad: number, polarRad: number) => void;
   onSelectNode: (node: EquipmentNode) => void;
   onMetrics: (metrics: RenderMetrics) => void;
 }
@@ -62,12 +70,21 @@ export function TwinCanvas({
   showSubsurface3D,
   precisionMode,
   clippingX,
+  sharedCamera,
+  cameraSyncEnabled,
+  onCameraChange3D,
   onSelectNode,
   onMetrics,
 }: TwinCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const applyingExternalCameraRef = useRef(false);
+  const initialCameraRef = useRef(sharedCamera);
+  initialCameraRef.current = sharedCamera;
+  const onCameraChange3DRef = useRef(onCameraChange3D);
+  onCameraChange3DRef.current = onCameraChange3D;
   const instancedRef = useRef<THREE.InstancedMesh | null>(null);
   const standardMeshesRef = useRef<THREE.Mesh[]>([]);
   const zoneGroupRef = useRef<THREE.Group | null>(null);
@@ -99,7 +116,7 @@ export function TwinCanvas({
       0.1,
       500
     );
-    camera.position.set(45, 42, 55);
+    cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.localClippingEnabled = true;
@@ -110,8 +127,42 @@ export function TwinCanvas({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.maxPolarAngle = Math.PI * 0.6;
+    controls.maxPolarAngle = Math.PI * 0.48;
     controlsRef.current = controls;
+
+    // Initialize 3D camera at the exact synced 2D/shared geographic target & ground scale
+    const initPose = cameraViewToThreePose(initialCameraRef.current, container.clientHeight || 640, 50);
+    camera.position.set(initPose.position[0], initPose.position[1], initPose.position[2]);
+    controls.target.set(initPose.target[0], initPose.target[1], initPose.target[2]);
+    controls.update();
+
+    let camEmitRaf = 0;
+    const onControlStart = () => {
+      // Cancel any automated camera lerp immediately when the user takes manual control
+      cameraTargetRef.current = null;
+    };
+    const onControlChange = () => {
+      if (applyingExternalCameraRef.current || camEmitRaf !== 0) return;
+      camEmitRaf = window.requestAnimationFrame(() => {
+        camEmitRaf = 0;
+        if (applyingExternalCameraRef.current || !container) return;
+        const olPose = threePoseToOl2D(
+          [camera.position.x, camera.position.y, camera.position.z],
+          [controls.target.x, controls.target.y, controls.target.z],
+          container.clientHeight || 640,
+          camera.fov
+        );
+        onCameraChange3DRef.current(
+          olPose.lon,
+          olPose.lat,
+          olPose.resolutionMpp,
+          olPose.rotationRad,
+          olPose.polarRad
+        );
+      });
+    };
+    controls.addEventListener('start', onControlStart);
+    controls.addEventListener('change', onControlChange);
 
     scene.add(new THREE.AmbientLight('#cbd5e1', 0.82));
     const dirLight = new THREE.DirectionalLight('#ffffff', 1.25);
@@ -246,6 +297,9 @@ export function TwinCanvas({
     animate();
 
     return () => {
+      if (camEmitRaf !== 0) window.cancelAnimationFrame(camEmitRaf);
+      controls.removeEventListener('start', onControlStart);
+      controls.removeEventListener('change', onControlChange);
       cancelAnimationFrame(animId);
       resizeObserver.disconnect();
       window.removeEventListener('resize', onResize);
@@ -280,6 +334,36 @@ export function TwinCanvas({
   useEffect(() => {
     clipPlaneRef.current.constant = clippingX;
   }, [clippingX]);
+
+  // Apply external 2D -> 3D camera sync or Compass North-Reset without feedback echo
+  useEffect(() => {
+    if (sharedCamera.version === 0 || sharedCamera.source === '3D') return;
+    if (sharedCamera.source === '2D' && !cameraSyncEnabled) return;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    const container = containerRef.current;
+    if (!camera || !controls || !container) return;
+
+    const pose = cameraViewToThreePose(sharedCamera, container.clientHeight || 640, camera.fov);
+    if (sharedCamera.source === 'INIT') {
+      // Smooth lerp for Compass North-Reset while keeping ground target
+      cameraTargetRef.current = {
+        pos: new THREE.Vector3(pose.position[0], pose.position[1], pose.position[2]),
+        look: new THREE.Vector3(pose.target[0], pose.target[1], pose.target[2]),
+      };
+      return;
+    }
+
+    cameraTargetRef.current = null;
+    applyingExternalCameraRef.current = true;
+    try {
+      camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+      controls.target.set(pose.target[0], pose.target[1], pose.target[2]);
+      controls.update();
+    } finally {
+      applyingExternalCameraRef.current = false;
+    }
+  }, [sharedCamera, cameraSyncEnabled]);
 
   // Render published QA Safety Zone polygons as 3D extruded translucent boundaries in local-origin scene
   useEffect(() => {

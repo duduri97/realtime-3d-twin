@@ -21,6 +21,14 @@ try {
     console.log(`PASS E2E scenario: ${sc.hash} -> found "${sc.expectText}"`);
   }
 
+  // Verify 2D -> 3D camera-synced mode toggle & Compass HUD
+  await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+  await page.click('text=2D 이미지 지도 (WMS)');
+  await page.waitForSelector('text=EPSG:3857', { timeout: 5000 });
+  await page.click('text=3D 디지털 트윈');
+  await page.waitForSelector('button[aria-label="북향 및 기본 시점으로 정렬"]', { timeout: 5000 });
+  console.log('PASS E2E scenario: 2D -> 3D mode switch with Compass HUD');
+
   if (pageErrors.length > 0) {
     throw new Error(`Unhandled page errors: ${pageErrors.join(' | ')}`);
   }

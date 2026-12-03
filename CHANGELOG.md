@@ -2,6 +2,14 @@
 
 All notable changes to `realtime-3d-twin` will be documented in this file.
 
+## [1.9.0] - 2026-12-03
+
+### Added
+- **Bidirectional 2D ↔ 3D Camera Position, Zoom & Heading Synchronization** (`cameraSync.ts`, `Map2DPanel.tsx`, `TwinCanvas.tsx`, `App.tsx`):
+  - Target-centric spherical `2D → 3D` placement (`-45°` oblique pitch without screen-center drift) and `y=0` ground-plane ray intersection `3D → 2D` inverse with `cos(lat)` Mercator scale compensation.
+  - Preserves exact geographic center, ground scale, and heading across `2D ⇄ 3D` mode switches AND supports live split-view synchronization (`🧭 2D↔3D 시점동기화 ON/OFF`) with rAF-throttled echo suppression.
+  - Interactive **3D Compass Rose (North-Reset)** + `1–2–5` snapped dynamic **3D Ground Scale Bar** HUD and `cameraSync.test.ts` Vitest coverage.
+
 ## [1.8.0] - 2026-12-03
 
 ### Added

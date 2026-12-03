@@ -51,6 +51,12 @@ import {
   parseTwinUrlHash,
   type TwinViewMode,
 } from './urlTwinState';
+import {
+  DEFAULT_POLAR_RAD,
+  INITIAL_SHARED_CAMERA,
+  formatScaleBar,
+  type SharedCameraView,
+} from './cameraSync';
 
 export default function App() {
   const initialUrlState = useMemo(
@@ -100,6 +106,8 @@ export default function App() {
   const [sseLive, setSseLive] = useState(false);
   const [sseEvents, setSseEvents] = useState(0);
   const [monitorTab, setMonitorTab] = useState<MonitorTab>(initialUrlState.monitorTab ?? 'SUMMARY');
+  const [sharedCamera, setSharedCamera] = useState<SharedCameraView>(INITIAL_SHARED_CAMERA);
+  const [cameraSyncEnabled, setCameraSyncEnabled] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
 
   const [revision, setRevision] = useState(0);
@@ -118,6 +126,46 @@ export default function App() {
   const [ackBusy, setAckBusy] = useState(false);
   const inspectSeqRef = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
+
+  const handleCameraFrom2D = useCallback(
+    (lon: number, lat: number, resolutionMpp: number, rotationRad: number) => {
+      setSharedCamera((prev) => ({
+        ...prev,
+        lon,
+        lat,
+        resolutionMpp,
+        rotationRad,
+        source: '2D',
+        version: prev.version + 1,
+      }));
+    },
+    []
+  );
+
+  const handleCameraFrom3D = useCallback(
+    (lon: number, lat: number, resolutionMpp: number, rotationRad: number, polarRad: number) => {
+      setSharedCamera((prev) => ({
+        lon,
+        lat,
+        resolutionMpp,
+        rotationRad,
+        polarRad,
+        source: '3D',
+        version: prev.version + 1,
+      }));
+    },
+    []
+  );
+
+  const handleResetNorth = useCallback(() => {
+    setSharedCamera((prev) => ({
+      ...prev,
+      rotationRad: 0,
+      polarRad: DEFAULT_POLAR_RAD,
+      source: 'INIT',
+      version: prev.version + 1,
+    }));
+  }, []);
 
   const nodes = useMemo(() => createEquipmentGrid(equipCount), [equipCount]);
 
@@ -497,9 +545,9 @@ export default function App() {
         <header className="brand-header">
           <div className="brand-top">
             <h1>Realtime 3D Digital Twin</h1>
-            <span className="ver-pill">v1.8</span>
+            <span className="ver-pill">v1.9</span>
           </div>
-          <p className="sub">4-Repo Geospatial Control · MVT · Replay &amp; Reconcile</p>
+          <p className="sub">2D↔3D Camera Sync · MVT · Replay &amp; Reconcile</p>
         </header>
 
         <section className="card">
@@ -819,6 +867,14 @@ export default function App() {
             </button>
             <button
               type="button"
+              className={cameraSyncEnabled ? 'preset-chip active-chip' : 'preset-chip'}
+              onClick={() => setCameraSyncEnabled((v) => !v)}
+              title="2D 지도와 3D 카메라의 중심 좌표·줌·방위각을 양방향으로 실시간 동기화합니다"
+            >
+              {cameraSyncEnabled ? '🧭 2D↔3D 시점동기화 ON' : '🧭 시점동기화 OFF'}
+            </button>
+            <button
+              type="button"
               className={copiedLink ? 'permalink-btn copied' : 'permalink-btn'}
               onClick={copyCurrentPermalink}
             >
@@ -851,6 +907,9 @@ export default function App() {
                     sectionReport={sectionReport}
                     trenchHalfWidth={trenchHalfWidth}
                     showSubsurface3D={showSubsurface3D}
+                    sharedCamera={sharedCamera}
+                    cameraSyncEnabled={cameraSyncEnabled}
+                    onCameraChange2D={handleCameraFrom2D}
                     onToggleSafetyZones={setShowSafetyZones}
                     onRefreshSafetyZones={() => syncSafetyZones(conn.spatialOnline)}
                     onChangeSpatialFilter={handleChangeSpatialFilter}
@@ -864,6 +923,29 @@ export default function App() {
                   <div className="pane-floating-badge">
                     Three.js InstancedMesh · {equipCount.toLocaleString()}대 · {workerActive ? 'Web Worker · ' : ''}{metrics.fps} FPS · {metrics.drawCalls} Draw Call ·{' '}
                     {precisionMode === 'RTC_LOCAL_ORIGIN' ? 'RTC 0.008mm' : 'Float32 Jitter'}
+                  </div>
+                  <div className="twin-compass-hud">
+                    <button
+                      type="button"
+                      className="compass-btn"
+                      onClick={handleResetNorth}
+                      title="북향(N 0°) 및 기본 시점(-45°)으로 정렬 (현재 위치 유지)"
+                      aria-label="북향 및 기본 시점으로 정렬"
+                    >
+                      <span
+                        className="compass-needle"
+                        style={{ transform: `rotate(${-sharedCamera.rotationRad}rad)` }}
+                      >
+                        N
+                      </span>
+                    </button>
+                    <div className="scale-bar-hud" aria-label="3D 지면 축척">
+                      <span>{formatScaleBar(sharedCamera.resolutionMpp).label}</span>
+                      <div
+                        className="scale-bar-line"
+                        style={{ width: `${formatScaleBar(sharedCamera.resolutionMpp).widthPx}px` }}
+                      />
+                    </div>
                   </div>
                   <TwinCanvas
                     nodes={nodes}
@@ -880,6 +962,9 @@ export default function App() {
                     showSubsurface3D={showSubsurface3D}
                     precisionMode={precisionMode}
                     clippingX={clippingX}
+                    sharedCamera={sharedCamera}
+                    cameraSyncEnabled={cameraSyncEnabled}
+                    onCameraChange3D={handleCameraFrom3D}
                     onSelectNode={inspectNodeAcrossEcosystem}
                     onMetrics={setMetrics}
                   />
