@@ -608,7 +608,7 @@ input[type="range"] {
 .pipe-pill.risk-warning_clearance { border-color: #f59e0b; color: #fde68a; }
 .pipe-pill.risk-safe { border-color: #10b981; color: #a7f3d0; }
 
-/* Responsive Layout for Laptop Split-Screen & Tablet/Mobile Recruiters */
+/* Responsive Layout for Laptop Split-Screen & Tablet/Mobile */
 @media (max-width: 1160px) {
   .layout { grid-template-columns: 310px minmax(0, 1fr); }
   .mon-grid { grid-template-columns: 1fr; }
