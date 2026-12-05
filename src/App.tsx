@@ -42,6 +42,10 @@ import {
 import { SubsurfaceSectionPanel } from './SubsurfaceSectionPanel';
 import { IncidentReplayDock } from './IncidentReplayDock';
 import { trackPortfolioAction } from './portfolioAnalytics';
+
+const GUIDE_DISMISSED_KEY = 'twin-demo-guide-dismissed';
+const STANDALONE_TEXT = '단독 실행(샘플)';
+const localizeSourceLabel = (label: string) => label.replace(/^STANDALONE/, '단독 실행 ·');
 import {
   REPLAY_MAX_TICK,
   applyReplayTick,
@@ -110,6 +114,21 @@ export default function App() {
   const [sharedCamera, setSharedCamera] = useState<SharedCameraView>(INITIAL_SHARED_CAMERA);
   const [cameraSyncEnabled, setCameraSyncEnabled] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showGuide, setShowGuide] = useState(() => {
+    try {
+      return window.localStorage.getItem(GUIDE_DISMISSED_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const dismissGuide = useCallback(() => {
+    setShowGuide(false);
+    try {
+      window.localStorage.setItem(GUIDE_DISMISSED_KEY, '1');
+    } catch {
+      /* 저장소를 쓸 수 없는 환경에서는 이번 방문에만 닫는다 */
+    }
+  }, []);
 
   const [revision, setRevision] = useState(0);
   const [alarms, setAlarms] = useState<AlarmEvent[]>([]);
@@ -549,10 +568,26 @@ export default function App() {
         <header className="brand-header">
           <div className="brand-top">
             <h1>Realtime 3D Digital Twin</h1>
-            <span className="ver-pill">v2.0</span>
+            <span className="ver-pill">공개 데모</span>
           </div>
           <p className="sub">2D↔3D Sync · Unified Auth/PII Crypto · MVT · Replay</p>
         </header>
+
+        {showGuide && (
+          <section className="card guide-card" aria-label="이 데모에서 볼 것">
+            <div className="row-between">
+              <h2>이 데모에서 볼 것</h2>
+              <button type="button" className="mini-btn ghost-btn" onClick={dismissGuide} aria-label="안내 닫기">
+                닫기
+              </button>
+            </div>
+            <ol className="guide-list">
+              <li>오른쪽 위 <strong>추천 시나리오</strong>를 누르면 지하단면·공간필터·사고 리플레이가 바로 재현됩니다.</li>
+              <li>2D 지도에서 범위를 고르면 3D 설비가 같은 범위로 걸러집니다.</li>
+              <li>서버 없이 샘플 데이터로 동작하며, 설비를 클릭하면 상세 정보가 왼쪽에 표시됩니다.</li>
+            </ol>
+          </section>
+        )}
 
         <section className="card">
           <div className="row-between">
@@ -565,23 +600,23 @@ export default function App() {
             <div className="eco-item">
               <span>spatial-openapi-sdk (:8080)</span>
               <strong className={conn.spatialOnline ? 'ok' : 'muted'}>
-                {conn.spatialOnline ? 'CONNECTED' : 'STANDALONE'}
+                {conn.spatialOnline ? 'CONNECTED' : STANDALONE_TEXT}
               </strong>
             </div>
             <div className="eco-item">
               <span>sql-tuning-lab (:8081)</span>
               <strong className={conn.sqlLabOnline ? 'ok' : 'muted'}>
-                {conn.sqlLabOnline ? `CONNECTED (${conn.seededRows.toLocaleString()} rows)` : 'STANDALONE'}
+                {conn.sqlLabOnline ? `CONNECTED (${conn.seededRows.toLocaleString()} rows)` : STANDALONE_TEXT}
               </strong>
             </div>
             <div className="eco-item">
               <span>spatial-data-qa 안전구역</span>
-              <strong className="ok">{safetyZones.sourceLabel}</strong>
+              <strong className="ok">{localizeSourceLabel(safetyZones.sourceLabel)}</strong>
             </div>
             <div className="eco-item">
               <span>SSE 무폴링 스트림</span>
               <strong className={sseLive ? 'ok' : 'muted'}>
-                {sseLive ? `SSE LIVE (${sseEvents} evt)` : 'STANDALONE'}
+                {sseLive ? `SSE LIVE (${sseEvents} evt)` : STANDALONE_TEXT}
               </strong>
             </div>
           </div>
@@ -833,50 +868,55 @@ export default function App() {
           </div>
 
           <div className="showcase-strip" aria-label="핵심 시나리오 딥링크 프리셋">
-            <span className="showcase-label">🎯 시나리오:</span>
+            <span className="showcase-label">추천 시나리오</span>
             <button
               type="button"
               className={`preset-chip ${isSubsurfaceCrossActive ? 'active-chip' : ''}`}
               onClick={() => applyPresetScenario('subsurface')}
             >
-              ① 사선 지하단면
-            </button>
-            <button
-              type="button"
-              className={`preset-chip ${isParallelTrenchActive ? 'active-chip' : ''}`}
-              onClick={() => applyPresetScenario('parallel')}
-            >
-              ② 평행굴착(denom=0)
+              지하관로 단면
             </button>
             <button
               type="button"
               className={`preset-chip ${isSpatialFilterActive ? 'active-chip' : ''}`}
               onClick={() => applyPresetScenario('filter')}
             >
-              ③ 2D→3D 공간필터
-            </button>
-            <button
-              type="button"
-              className={`preset-chip ${viewMode === 'MONITOR' ? 'active-chip' : ''}`}
-              onClick={() => applyPresetScenario('monitor')}
-            >
-              ④ 75% 로그관제
+              2D→3D 공간필터
             </button>
             <button
               type="button"
               className={`preset-chip ${replayMode ? 'active-chip' : ''}`}
               onClick={() => applyPresetScenario('replay')}
             >
-              ⑤ 60틱 사고리플레이
+              사고 리플레이
             </button>
-            <button
-              type="button"
-              className={cameraSyncEnabled ? 'preset-chip active-chip' : 'preset-chip'}
-              onClick={() => setCameraSyncEnabled((v) => !v)}
-              title="2D 지도와 3D 카메라의 중심 좌표·줌·방위각을 양방향으로 실시간 동기화합니다"
-            >
-              {cameraSyncEnabled ? '🧭 2D↔3D 시점동기화 ON' : '🧭 시점동기화 OFF'}
-            </button>
+            <details className="more-menu">
+              <summary>더보기</summary>
+              <div className="more-menu-list" onClick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}>
+                <button
+                  type="button"
+                  className={`preset-chip ${isParallelTrenchActive ? 'active-chip' : ''}`}
+                  onClick={() => applyPresetScenario('parallel')}
+                >
+                  평행굴착 판정(denom=0)
+                </button>
+                <button
+                  type="button"
+                  className={`preset-chip ${viewMode === 'MONITOR' ? 'active-chip' : ''}`}
+                  onClick={() => applyPresetScenario('monitor')}
+                >
+                  로그 관제(75% 프루닝)
+                </button>
+                <button
+                  type="button"
+                  className={cameraSyncEnabled ? 'preset-chip active-chip' : 'preset-chip'}
+                  onClick={() => setCameraSyncEnabled((v) => !v)}
+                  title="2D 지도와 3D 카메라의 중심 좌표·줌·방위각을 양방향으로 실시간 동기화합니다"
+                >
+                  {cameraSyncEnabled ? '2D↔3D 시점 동기화 켜짐' : '2D↔3D 시점 동기화 꺼짐'}
+                </button>
+              </div>
+            </details>
             <button
               type="button"
               className={copiedLink ? 'permalink-btn copied' : 'permalink-btn'}
@@ -927,6 +967,11 @@ export default function App() {
                   <div className="pane-floating-badge">
                     Three.js InstancedMesh · {equipCount.toLocaleString()}대 · {workerActive ? 'Web Worker · ' : ''}{metrics.fps} FPS · {metrics.drawCalls} Draw Call ·{' '}
                     {precisionMode === 'RTC_LOCAL_ORIGIN' ? 'RTC 0.008mm' : 'Float32 Jitter'}
+                  </div>
+                  <div className="twin-legend" aria-label="3D 설비 색 범례">
+                    <span><i className="legend-normal" />정상</span>
+                    <span><i className="legend-warn" />주의</span>
+                    <span><i className="legend-alarm" />경보</span>
                   </div>
                   <div className="twin-compass-hud">
                     <button
