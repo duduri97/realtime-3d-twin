@@ -16,11 +16,11 @@
 
 | 시나리오 | 핵심 엔지니어링 검증 포인트 | 바로 열기 |
 | --- | --- | --- |
-| **① 사선 지하단면 (A→B)** | `EPSG:5186` 실거리 투영(`+26.1%` 왜곡 방지) · 6종 매설관로 종단면 SVG & 3D 트렌치 볼륨 | [**▶ 사선 지하단면 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=subsurface) |
-| **② 평행 근접굴착 (`denom == 0`)** | 중심선 교차가 `0`건인 평행 굴착 사각지대를 **트렌치 반폭 버퍼(`±1.1m`)**로 탐지 | [**▶ 평행굴착 위험탐지 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=parallel) |
-| **③ 2D → 3D 공간필터** | OpenLayers 다각형·반경 영역 Ray-Casting → `InstancedMesh` 1-Draw-Call 부분 하이라이트 | [**▶ 2D→3D 공간필터 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=filter) |
-| **④ 75% 로그 프루닝 콘솔** | 24h API 트래픽 · `X-Request-Id` 추적 · 75% 롤업 프루닝 시뮬레이터 · 보안 CSV 내보내기 | [**▶ 로그 관제 콘솔 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=monitor) |
-| **⑤ 60틱 사고 리플레이** | 60틱 열·진동 이상 전파 타임슬라이더 스크러버 · `10,000대` Web Worker 연산 분리 · MVT 벡터 타일 모드 | [**▶ 60틱 사고리플레이 열기**](https://duduri97.github.io/realtime-3d-twin/#preset=replay) |
+| **① 사선 지하단면 (A→B)** | `EPSG:5186` 실거리 투영(`+26.1%` 왜곡 방지) · 6종 매설관로 종단면 SVG & 3D 트렌치 볼륨 | [**▶ 사선 지하단면 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=subsurface) |
+| **② 평행 근접굴착 (`denom == 0`)** | 중심선 교차가 `0`건인 평행 굴착 사각지대를 **트렌치 반폭 버퍼(`±1.1m`)**로 탐지 | [**▶ 평행굴착 위험탐지 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=parallel) |
+| **③ 2D → 3D 공간필터** | OpenLayers 다각형·반경 영역 Ray-Casting → `InstancedMesh` 1-Draw-Call 부분 하이라이트 | [**▶ 2D→3D 공간필터 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=filter) |
+| **④ 75% 로그 프루닝 콘솔** | 24h API 트래픽 · `X-Request-Id` 추적 · 75% 롤업 프루닝 시뮬레이터 · 보안 CSV 내보내기 | [**▶ 로그 관제 콘솔 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=monitor) |
+| **⑤ 60틱 사고 리플레이** | 60틱 열·진동 이상 전파 타임슬라이더 스크러버 · `10,000대` Web Worker 연산 분리 · MVT 벡터 타일 모드 | [**▶ 60틱 사고리플레이 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=replay) |
 
 ![2D/3D 지하 매설관로 단면 및 트렌치 복도 통합 관제 화면](docs/preview-v160-subsurface.png)
 
