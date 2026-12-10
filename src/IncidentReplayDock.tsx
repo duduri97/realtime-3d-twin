@@ -26,7 +26,11 @@ export function IncidentReplayDock({
       <div className="replay-header">
         <div className="replay-title-group">
           <span className="dock-eyebrow replay-eyebrow">INCIDENT REPLAY</span>
-          <strong>60틱 열·진동 이상 전파 타임라인 스크러버</strong>
+          <strong>사고 리플레이 타임라인</strong>
+          <button type="button" className="replay-play-button" onClick={onTogglePlay}>
+            <span aria-hidden="true">{playing ? '⏸' : '▶'}</span>
+            {playing ? '일시정지' : '리플레이 재생'}
+          </button>
           <span className={`stat-chip ${summary.phaseTone === 'danger' ? 'chip-danger' : summary.phaseTone === 'warn' ? 'chip-warn' : 'chip-ok'}`}>
             {summary.phaseLabel} ({summary.timeLabel})
           </span>
@@ -37,9 +41,6 @@ export function IncidentReplayDock({
         </div>
 
         <div className="replay-controls">
-          <button type="button" className="mini-btn" onClick={onTogglePlay}>
-            {playing ? '⏸ 일시정지' : '▶ 리플레이 재생'}
-          </button>
           <button type="button" className="mini-btn ghost-btn" onClick={() => onChangeTick(0)}>
             ⏮ T-60s
           </button>

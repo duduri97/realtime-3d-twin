@@ -22,6 +22,28 @@ try {
     console.log(`PASS E2E scenario: ${sc.hash} -> found "${sc.expectText}"`);
   }
 
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${BASE}/#preset=replay`, { waitUntil: 'domcontentloaded' });
+    const play = page.getByRole('button', { name: '리플레이 재생', exact: true });
+    await play.waitFor({ state: 'visible' });
+    const bounds = await play.boundingBox();
+    if (!bounds || bounds.y < 0 || bounds.y + bounds.height > viewport.height) {
+      throw new Error(`Replay play button is outside the initial viewport at ${viewport.width}px`);
+    }
+    const sliderSelector = 'input[aria-label="사고 리플레이 틱 스크러버"]';
+    const initialTick = await page.locator(sliderSelector).inputValue();
+    await play.click();
+    await page.waitForFunction(({ selector, tick }) => {
+      const slider = document.querySelector(selector);
+      return slider && slider.value !== tick;
+    }, { selector: sliderSelector, tick: initialTick });
+    await page.getByRole('button', { name: '일시정지', exact: true }).click();
+    await play.waitFor({ state: 'visible' });
+    console.log(`PASS replay play and pause at ${viewport.width}px`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   // Verify 2D -> 3D camera-synced mode toggle & Compass HUD
   await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
   await page.click('text=2D 이미지 지도 (WMS)');

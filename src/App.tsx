@@ -561,9 +561,29 @@ export default function App() {
     viewMode === 'SPLIT' && sectionLine?.label === PRESET_PARALLEL_TRENCH_LINE.label;
   const isSpatialFilterActive =
     viewMode === 'SPLIT' && !sectionLine && Boolean(spatialFilter);
+  const showReplayDock = replayMode && viewMode !== 'MONITOR';
 
   return (
-    <div className="layout">
+    <div className={showReplayDock ? 'layout layout-replay' : 'layout'}>
+      {showReplayDock && (
+        <IncidentReplayDock
+          tick={replayTick}
+          playing={replayPlaying}
+          summary={replaySummary}
+          onChangeTick={(nextTick) => {
+            setReplayPlaying(false);
+            setReplayTick(nextTick);
+          }}
+          onTogglePlay={() => {
+            if (!replayPlaying) trackPortfolioAction('twin_replay_started');
+            setReplayPlaying(!replayPlaying);
+          }}
+          onClose={() => {
+            setReplayPlaying(false);
+            setReplayMode(false);
+          }}
+        />
+      )}
       <aside className="sidebar">
         <header className="brand-header">
           <div className="brand-top">
@@ -1020,25 +1040,6 @@ export default function App() {
                 </div>
               )}
             </div>
-            {replayMode && (
-              <IncidentReplayDock
-                tick={replayTick}
-                playing={replayPlaying}
-                summary={replaySummary}
-                onChangeTick={(nextTick) => {
-                  setReplayPlaying(false);
-                  setReplayTick(nextTick);
-                }}
-                onTogglePlay={() => {
-                  if (!replayPlaying) trackPortfolioAction('twin_replay_started');
-                  setReplayPlaying(!replayPlaying);
-                }}
-                onClose={() => {
-                  setReplayPlaying(false);
-                  setReplayMode(false);
-                }}
-              />
-            )}
             {sectionLine && sectionReport && (
               <SubsurfaceSectionPanel
                 sectionLine={sectionLine}
