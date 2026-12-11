@@ -44,13 +44,16 @@ try {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // Verify 2D -> 3D camera-synced mode toggle & Compass HUD
+  // Verify 2D -> 3D camera-synced mode toggle, Compass HUD, White-Massing Shader & Timeseries VRAM
   await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
   await page.click('text=2D 이미지 지도 (WMS)');
   await page.waitForSelector('text=EPSG:3857', { timeout: 5000 });
   await page.click('text=3D 디지털 트윈');
   await page.waitForSelector('button[aria-label="북향 및 기본 시점으로 정렬"]', { timeout: 5000 });
-  console.log('PASS E2E scenario: 2D -> 3D mode switch with Compass HUD');
+  await page.click('text=백색 셰이더 (dFdx/dFdy)');
+  await page.click('text=2024년');
+  await page.waitForSelector('text=투명도 u_alpha', { timeout: 5000 });
+  console.log('PASS E2E scenario: 2D -> 3D switch, Compass HUD, White-Massing Shader & Timeseries VRAM');
 
   if (pageErrors.length > 0) {
     throw new Error(`Unhandled page errors: ${pageErrors.join(' | ')}`);

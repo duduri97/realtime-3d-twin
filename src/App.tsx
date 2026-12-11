@@ -62,6 +62,15 @@ import {
   formatScaleBar,
   type SharedCameraView,
 } from './cameraSync';
+import type { BuildingShaderMode } from './buildingShader';
+import {
+  SwitchRaceGuard,
+  TimeseriesVramManager,
+  evaluateTerrainPreflight,
+  parseCustomSpatialUpload,
+  type TimeseriesYear,
+  type VramSnapshot,
+} from './timeseriesVram';
 
 export default function App() {
   const initialUrlState = useMemo(
@@ -113,6 +122,17 @@ export default function App() {
   const [monitorTab, setMonitorTab] = useState<MonitorTab>(initialUrlState.monitorTab ?? 'SUMMARY');
   const [sharedCamera, setSharedCamera] = useState<SharedCameraView>(INITIAL_SHARED_CAMERA);
   const [cameraSyncEnabled, setCameraSyncEnabled] = useState(true);
+  const [shaderMode, setShaderMode] = useState<BuildingShaderMode>('STANDARD');
+  const [shaderAlpha, setShaderAlpha] = useState(0.86);
+  const vramMgrRef = useRef(new TimeseriesVramManager(256));
+  const [vramSnap, setVramSnap] = useState<VramSnapshot>(() => vramMgrRef.current.switchYear(2026));
+  const switchGuardRef = useRef(new SwitchRaceGuard());
+  const [switchSeq, setSwitchSeq] = useState(0);
+  const [terrainPreflight] = useState(() => evaluateTerrainPreflight(404, 'Not Found'));
+  const [dollyCommand, setDollyCommand] = useState<{ seq: number; factor: number } | null>(null);
+  const [captureSeq, setCaptureSeq] = useState(0);
+  const [customNodes, setCustomNodes] = useState<EquipmentNode[] | null>(null);
+  const [customUploadLabel, setCustomUploadLabel] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [tourDone, setTourDone] = useState<string[]>([]);
   const markTourStep = useCallback((step: string) => {
@@ -191,7 +211,34 @@ export default function App() {
     }));
   }, []);
 
-  const nodes = useMemo(() => createEquipmentGrid(equipCount), [equipCount]);
+  const nodes = useMemo(
+    () => customNodes ?? createEquipmentGrid(equipCount),
+    [customNodes, equipCount]
+  );
+
+  const handleSwitchViewMode = useCallback((nextMode: TwinViewMode) => {
+    const token = switchGuardRef.current.nextToken();
+    setSwitchSeq(token);
+    setViewMode(nextMode);
+  }, []);
+
+  const handleSelectYear = useCallback((year: TimeseriesYear) => {
+    setVramSnap(vramMgrRef.current.switchYear(year));
+  }, []);
+
+  const handleCustomFileChange = useCallback(async (file: File | null) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseCustomSpatialUpload(file.name, text);
+      if (parsed.length > 0) {
+        setCustomNodes(parsed);
+        setCustomUploadLabel(`${file.name} (${parsed.length}건)`);
+      }
+    } catch {
+      setCustomUploadLabel('파싱 실패: GeoJSON 또는 CSV(label,lon,lat) 형식 확인');
+    }
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -565,6 +612,7 @@ export default function App() {
     viewMode === 'SPLIT' && sectionLine?.label === PRESET_PARALLEL_TRENCH_LINE.label;
   const isSpatialFilterActive =
     viewMode === 'SPLIT' && !sectionLine && Boolean(spatialFilter);
+  const render3DPaused = viewMode === '2D' || viewMode === 'MONITOR';
   const showReplayDock = replayMode && viewMode !== 'MONITOR';
 
   return (
@@ -900,6 +948,90 @@ export default function App() {
             ))}
           </ul>
         </section>
+
+        <section className="card" aria-label="3D 셰이더 및 시계열 VRAM 제어">
+          <div className="row-between">
+            <h2>3D 셰이더 · 시계열 VRAM</h2>
+            <span className="muted" style={{ fontSize: 11 }}>
+              {vramSnap.activeTilesetMb + vramSnap.inactiveCachedMb}/{vramSnap.budgetMb} MB
+            </span>
+          </div>
+          <div className="tour-steps">
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className={`mini-btn ${shaderMode === 'STANDARD' ? '' : 'ghost-btn'}`}
+                onClick={() => setShaderMode('STANDARD')}
+              >
+                표준 PBR
+              </button>
+              <button
+                type="button"
+                className={`mini-btn ${shaderMode === 'WHITE_MASSING' ? '' : 'ghost-btn'}`}
+                onClick={() => setShaderMode('WHITE_MASSING')}
+              >
+                백색 셰이더 (dFdx/dFdy)
+              </button>
+            </div>
+            {shaderMode === 'WHITE_MASSING' && (
+              <label style={{ fontSize: 11, color: '#94a3b8' }}>
+                투명도 u_alpha ({shaderAlpha.toFixed(2)})
+                <input
+                  type="range"
+                  min={0.35}
+                  max={1.0}
+                  step={0.05}
+                  value={shaderAlpha}
+                  onChange={(e) => setShaderAlpha(Number(e.target.value))}
+                  style={{ width: '100%' }}
+                />
+              </label>
+            )}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              {([2022, 2024, 2026] as TimeseriesYear[]).map((yr) => (
+                <button
+                  key={yr}
+                  type="button"
+                  className={`mini-btn ${vramSnap.activeYear === yr ? '' : 'ghost-btn'}`}
+                  onClick={() => handleSelectYear(yr)}
+                >
+                  {yr}년
+                </button>
+              ))}
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>Trim {vramSnap.trimmedTilesCount}</span>
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>
+              세대토큰 #{switchSeq} · 지형 Pre-Flight: {terrainPreflight.mode === 'FLAT_ELLIPSOID_FALLBACK' ? '404 안전 폴백' : 'DEM 활성'}
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <label className="mini-btn ghost-btn" style={{ cursor: 'pointer' }}>
+                내 GeoJSON/CSV 3D 보기
+                <input
+                  type="file"
+                  accept=".geojson,.json,.csv"
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handleCustomFileChange(e.target.files?.[0] ?? null)}
+                />
+              </label>
+              <button type="button" className="mini-btn ghost-btn" onClick={() => setCaptureSeq((s) => s + 1)}>
+                PNG 캡처
+              </button>
+              {customNodes && (
+                <button
+                  type="button"
+                  className="mini-btn ghost-btn"
+                  onClick={() => {
+                    setCustomNodes(null);
+                    setCustomUploadLabel(null);
+                  }}
+                >
+                  샘플 복원
+                </button>
+              )}
+            </div>
+            {customUploadLabel && <div style={{ fontSize: 11, color: '#38bdf8' }}>{customUploadLabel}</div>}
+          </div>
+        </section>
       </aside>
 
       <main className="viewport">
@@ -909,7 +1041,7 @@ export default function App() {
               type="button"
               className={viewMode === 'SPLIT' ? 'mode-btn active' : 'mode-btn'}
               onClick={() => {
-                setViewMode('SPLIT');
+                handleSwitchViewMode('SPLIT');
                 emitUserBeacon('PAGE_VIEW', '2D·3D 분할 관제 화면', 'SPLIT_VIEW', 0, conn.spatialOnline);
               }}
             >
@@ -919,7 +1051,7 @@ export default function App() {
               type="button"
               className={viewMode === '3D' ? 'mode-btn active' : 'mode-btn'}
               onClick={() => {
-                setViewMode('3D');
+                handleSwitchViewMode('3D');
                 emitUserBeacon('PAGE_VIEW', '3D 디지털 트윈 화면', '3D_TWIN', 0, conn.spatialOnline);
               }}
             >
@@ -929,7 +1061,7 @@ export default function App() {
               type="button"
               className={viewMode === '2D' ? 'mode-btn active' : 'mode-btn'}
               onClick={() => {
-                setViewMode('2D');
+                handleSwitchViewMode('2D');
                 emitUserBeacon('PAGE_VIEW', '2D WMS 이미지 지도 화면', 'WMS_MAP', 0, conn.spatialOnline);
               }}
             >
@@ -939,7 +1071,7 @@ export default function App() {
               type="button"
               className={viewMode === 'MONITOR' ? 'mode-btn active' : 'mode-btn'}
               onClick={() => {
-                setViewMode('MONITOR');
+                handleSwitchViewMode('MONITOR');
                 emitUserBeacon('PAGE_VIEW', '사용자·API 로그 모니터링 콘솔', 'LOG_MONITOR', 0, conn.spatialOnline);
               }}
             >
@@ -1075,6 +1207,24 @@ export default function App() {
                         style={{ width: `${formatScaleBar(sharedCamera.resolutionMpp).widthPx}px` }}
                       />
                     </div>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        aria-label="Ray Dolly 줌 인"
+                        onClick={() => setDollyCommand((d) => ({ seq: (d?.seq ?? 0) + 1, factor: 0.8 }))}
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        aria-label="Ray Dolly 줌 아웃"
+                        onClick={() => setDollyCommand((d) => ({ seq: (d?.seq ?? 0) + 1, factor: 1.25 }))}
+                      >
+                        -
+                      </button>
+                    </div>
                   </div>
                   <TwinCanvas
                     nodes={nodes}
@@ -1093,6 +1243,12 @@ export default function App() {
                     clippingX={clippingX}
                     sharedCamera={sharedCamera}
                     cameraSyncEnabled={cameraSyncEnabled}
+                    shaderMode={shaderMode}
+                    shaderAlpha={shaderAlpha}
+                    timeseriesScale={vramSnap.heightMultiplier}
+                    paused={render3DPaused}
+                    dollyCommand={dollyCommand}
+                    captureSeq={captureSeq}
                     onCameraChange3D={handleCameraFrom3D}
                     onSelectNode={inspectNodeAcrossEcosystem}
                     onMetrics={setMetrics}

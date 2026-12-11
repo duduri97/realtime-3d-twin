@@ -19,6 +19,8 @@ import {
   threePoseToOl2D,
   type SharedCameraView,
 } from './cameraSync';
+import { createWhiteMassingShaderMaterial, type BuildingShaderMode } from './buildingShader';
+import { computeRayDollyPose } from './timeseriesVram';
 
 export interface RenderMetrics {
   fps: number;
@@ -43,6 +45,12 @@ interface TwinCanvasProps {
   clippingX: number;
   sharedCamera: SharedCameraView;
   cameraSyncEnabled: boolean;
+  shaderMode?: BuildingShaderMode;
+  shaderAlpha?: number;
+  timeseriesScale?: number;
+  paused?: boolean;
+  dollyCommand?: { seq: number; factor: number } | null;
+  captureSeq?: number;
   onCameraChange3D: (lon: number, lat: number, resolutionMpp: number, rotationRad: number, polarRad: number) => void;
   onSelectNode: (node: EquipmentNode) => void;
   onMetrics: (metrics: RenderMetrics) => void;
@@ -72,11 +80,20 @@ export function TwinCanvas({
   clippingX,
   sharedCamera,
   cameraSyncEnabled,
+  shaderMode = 'STANDARD',
+  shaderAlpha = 0.86,
+  timeseriesScale = 1.0,
+  paused = false,
+  dollyCommand = null,
+  captureSeq = 0,
   onCameraChange3D,
   onSelectNode,
   onMetrics,
 }: TwinCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -118,7 +135,8 @@ export function TwinCanvas({
     );
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    rendererRef.current = renderer;
     renderer.localClippingEnabled = true;
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -271,6 +289,9 @@ export function TwinCanvas({
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
+      if (pausedRef.current) {
+        return;
+      }
       if (cameraTargetRef.current) {
         camera.position.lerp(cameraTargetRef.current.pos, 0.08);
         controls.target.lerp(cameraTargetRef.current.look, 0.08);
@@ -607,7 +628,74 @@ export function TwinCanvas({
     };
   }, [focusIndex, nodes]);
 
-  return <div ref={containerRef} className="canvas-host" />;
+  // Swap InstancedMesh material between Standard PBR and runtime dFdx/dFdy White Massing GLSL shader
+  useEffect(() => {
+    const instanced = instancedRef.current;
+    if (!instanced) return;
+    const prevMat = instanced.material as THREE.Material;
+    if (shaderMode === 'WHITE_MASSING') {
+      instanced.material = createWhiteMassingShaderMaterial(shaderAlpha);
+    } else {
+      instanced.material = new THREE.MeshStandardMaterial({
+        roughness: 0.35,
+        metalness: 0.3,
+        clippingPlanes: [clipPlaneRef.current],
+      });
+    }
+    prevMat.dispose();
+  }, [shaderMode, shaderAlpha, useInstancing, nodes.length]);
+
+  // Apply timeseries height scaling dynamically
+  useEffect(() => {
+    const instanced = instancedRef.current;
+    if (!instanced) return;
+    const dummy = dummyRef.current;
+    nodes.forEach((n, idx) => {
+      const h = Math.max(0.6, n.height * timeseriesScale);
+      dummy.position.set(n.x, h / 2, n.z);
+      dummy.scale.set(1, h, 1);
+      dummy.updateMatrix();
+      instanced.setMatrixAt(idx, dummy.matrix);
+    });
+    instanced.instanceMatrix.needsUpdate = true;
+  }, [timeseriesScale, nodes]);
+
+  // Report FPS 0 immediately when WebGL render loop is paused in 2D mode
+  useEffect(() => {
+    if (paused) {
+      onMetricsRef.current({ fps: 0, drawCalls: 0, triangles: 0 });
+    }
+  }, [paused]);
+
+  // Execute Ray-based 3D Dolly zoom preserving exact heading & pitch
+  useEffect(() => {
+    if (!dollyCommand || !cameraRef.current || !controlsRef.current) return;
+    const cam = cameraRef.current;
+    const ctrl = controlsRef.current;
+    const next = computeRayDollyPose(
+      [cam.position.x, cam.position.y, cam.position.z],
+      [ctrl.target.x, ctrl.target.y, ctrl.target.z],
+      dollyCommand.factor
+    );
+    cam.position.set(next[0], next[1], next[2]);
+    ctrl.update();
+  }, [dollyCommand]);
+
+  // Capture current WebGL canvas as PNG snapshot
+  useEffect(() => {
+    if (captureSeq === 0 || !rendererRef.current) return;
+    try {
+      const url = rendererRef.current.domElement.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `realtime-3d-twin-${Date.now()}.png`;
+      a.click();
+    } catch {
+      /* ignore headless capture limitation */
+    }
+  }, [captureSeq]);
+
+  return <div ref={containerRef} className="canvas-host" style={{ zoom: 1 }} />;
 }
 
 function addExtrudedFence(
