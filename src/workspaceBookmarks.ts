@@ -18,6 +18,7 @@ export interface WorkspaceBookmark {
 
 const STORAGE_KEY = 'realtime-3d-twin-bookmarks-v1';
 export const MAX_BOOKMARKS = 5;
+let bookmarkSeq = 0;
 
 export function loadBookmarks(): WorkspaceBookmark[] {
   try {
@@ -31,9 +32,10 @@ export function loadBookmarks(): WorkspaceBookmark[] {
 }
 
 export function saveBookmark(existing: WorkspaceBookmark[], item: Omit<WorkspaceBookmark, 'id' | 'savedAt'>): WorkspaceBookmark[] {
+  bookmarkSeq += 1;
   const next: WorkspaceBookmark = {
     ...item,
-    id: `bm-${Date.now().toString(36)}`,
+    id: `bm-${Date.now().toString(36)}-${bookmarkSeq.toString(36)}`,
     savedAt: new Date().toISOString(),
   };
   const updated = [next, ...existing].slice(0, MAX_BOOKMARKS);
