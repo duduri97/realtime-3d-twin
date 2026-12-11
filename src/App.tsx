@@ -78,6 +78,7 @@ import {
   saveBookmark,
   type WorkspaceBookmark,
 } from './workspaceBookmarks';
+import { ValveIsolationPanel } from './ValveIsolationPanel';
 
 export default function App() {
   const initialUrlState = useMemo(
@@ -141,6 +142,7 @@ export default function App() {
   const [customNodes, setCustomNodes] = useState<EquipmentNode[] | null>(null);
   const [customUploadLabel, setCustomUploadLabel] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<WorkspaceBookmark[]>(() => loadBookmarks());
+  const [showValveSim, setShowValveSim] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [tourDone, setTourDone] = useState<string[]>([]);
   const markTourStep = useCallback((step: string) => {
@@ -1031,6 +1033,13 @@ export default function App() {
               </button>
               <button
                 type="button"
+                className={showValveSim ? 'mini-btn active' : 'mini-btn ghost-btn'}
+                onClick={() => setShowValveSim((v) => !v)}
+              >
+                관망 밸브 차단 시뮬레이터
+              </button>
+              <button
+                type="button"
                 className="mini-btn ghost-btn"
                 onClick={() => {
                   const rep = evaluateSevenUtilityClearances(excavationDepth);
@@ -1118,6 +1127,7 @@ export default function App() {
               </div>
             )}
             {customUploadLabel && <div style={{ fontSize: 11, color: '#38bdf8' }}>{customUploadLabel}</div>}
+            {showValveSim && <ValveIsolationPanel onClose={() => setShowValveSim(false)} />}
           </div>
         </section>
       </aside>
