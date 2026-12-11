@@ -71,6 +71,13 @@ import {
   type TimeseriesYear,
   type VramSnapshot,
 } from './timeseriesVram';
+import {
+  evaluateSevenUtilityClearances,
+  loadBookmarks,
+  removeBookmark,
+  saveBookmark,
+  type WorkspaceBookmark,
+} from './workspaceBookmarks';
 
 export default function App() {
   const initialUrlState = useMemo(
@@ -133,6 +140,7 @@ export default function App() {
   const [captureSeq, setCaptureSeq] = useState(0);
   const [customNodes, setCustomNodes] = useState<EquipmentNode[] | null>(null);
   const [customUploadLabel, setCustomUploadLabel] = useState<string | null>(null);
+  const [bookmarks, setBookmarks] = useState<WorkspaceBookmark[]>(() => loadBookmarks());
   const [copiedLink, setCopiedLink] = useState(false);
   const [tourDone, setTourDone] = useState<string[]>([]);
   const markTourStep = useCallback((step: string) => {
@@ -643,6 +651,11 @@ export default function App() {
             <span className="ver-pill">공개 데모</span>
           </div>
           <p className="sub">2D↔3D Sync · Unified Auth/PII Crypto · MVT · Replay</p>
+          <div className="eco-cross-links" style={{ marginTop: 6, paddingTop: 6 }} aria-label="공통 포털 이동">
+            <a href="https://duduri97.github.io/">포털 홈</a>
+            <a href="https://duduri97.github.io/spatial-data-qa/?from=portfolio#crs-tools" target="_blank" rel="noreferrer">좌표변환 · 품질프로파일러 ↗</a>
+            <a href="https://github.com/duduri97" target="_blank" rel="noreferrer">GitHub ↗</a>
+          </div>
         </header>
 
         {showGuide && (
@@ -1016,6 +1029,44 @@ export default function App() {
               <button type="button" className="mini-btn ghost-btn" onClick={() => setCaptureSeq((s) => s + 1)}>
                 PNG 캡처
               </button>
+              <button
+                type="button"
+                className="mini-btn ghost-btn"
+                onClick={() => {
+                  const rep = evaluateSevenUtilityClearances(excavationDepth);
+                  const blob = new Blob([JSON.stringify(rep, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `utility-7class-clearance-${excavationDepth.toFixed(2)}m.json`;
+                  a.click();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+              >
+                7대 관종 안전리포트
+              </button>
+              <button
+                type="button"
+                className="mini-btn ghost-btn"
+                onClick={() => {
+                  const label = `${vramSnap.activeYear}·${shaderMode === 'WHITE_MASSING' ? '백색' : 'PBR'} (${bookmarks.length + 1})`;
+                  setBookmarks((prev) =>
+                    saveBookmark(prev, {
+                      label,
+                      viewMode,
+                      shaderMode,
+                      shaderAlpha,
+                      timeseriesYear: vramSnap.activeYear,
+                      lon: sharedCamera.lon,
+                      lat: sharedCamera.lat,
+                      resolutionMpp: sharedCamera.resolutionMpp,
+                      rotationRad: sharedCamera.rotationRad,
+                    })
+                  );
+                }}
+              >
+                시점 북마크 저장 ({bookmarks.length}/5)
+              </button>
               {customNodes && (
                 <button
                   type="button"
@@ -1029,6 +1080,43 @@ export default function App() {
                 </button>
               )}
             </div>
+            {bookmarks.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {bookmarks.map((bm) => (
+                  <span key={bm.id} style={{ display: 'inline-flex', gap: 2 }}>
+                    <button
+                      type="button"
+                      className="mini-btn ghost-btn"
+                      onClick={() => {
+                        handleSwitchViewMode(bm.viewMode);
+                        setShaderMode(bm.shaderMode);
+                        setShaderAlpha(bm.shaderAlpha);
+                        handleSelectYear(bm.timeseriesYear);
+                        setSharedCamera((prev) => ({
+                          ...prev,
+                          lon: bm.lon,
+                          lat: bm.lat,
+                          resolutionMpp: bm.resolutionMpp,
+                          rotationRad: bm.rotationRad,
+                          source: 'INIT',
+                          version: prev.version + 1,
+                        }));
+                      }}
+                    >
+                      {bm.label}
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-btn ghost-btn"
+                      aria-label={`${bm.label} 삭제`}
+                      onClick={() => setBookmarks((prev) => removeBookmark(prev, bm.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             {customUploadLabel && <div style={{ fontSize: 11, color: '#38bdf8' }}>{customUploadLabel}</div>}
           </div>
         </section>
