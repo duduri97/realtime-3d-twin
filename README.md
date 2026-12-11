@@ -3,8 +3,12 @@
 [![Deploy to GitHub Pages](https://github.com/duduri97/realtime-3d-twin/actions/workflows/deploy.yml/badge.svg)](https://github.com/duduri97/realtime-3d-twin/actions/workflows/deploy.yml)
 ![Stack](https://img.shields.io/badge/Three.js%20%2B%20OpenLayers-React%2019%20%C2%B7%20TypeScript-0ea5e9)
 
-> **OpenLayers 2D WMS 지도 + Three.js `InstancedMesh` 3D 디지털 트윈 통합 지오스페이셜 관제 플랫폼**  
+> **OpenLayers 2D WMS/MVT 지도 + Three.js `InstancedMesh` 3D 디지털 트윈 통합 지오스페이셜 관제 플랫폼**  
 > 별도 서버 설치 없이 브라우저에서 즉시 동작하는 **Standalone 모드**와 4-Repo 백엔드(`spatial-openapi-sdk`, `sql-tuning-lab`, `spatial-data-qa`) 실시간 연동 모드를 동시에 지원합니다.
+>
+> **English TL;DR**: Browser-native 2D/3D geospatial digital twin (OpenLayers + Three.js `InstancedMesh`, **10,000 nodes in 1 draw call** via Web Worker, bidirectional 2D↔3D camera/heading sync, `EPSG:5186` subsurface cross-section, and interactive Web Crypto `AES-256-GCM` auth inspector). Zero-setup live demo on GitHub Pages.
+
+[![Realtime 3D Digital Twin Interactive Tour](docs/demo-tour.gif)](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=subsurface)
 
 ## 만든 배경
 

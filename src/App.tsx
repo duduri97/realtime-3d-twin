@@ -114,6 +114,10 @@ export default function App() {
   const [sharedCamera, setSharedCamera] = useState<SharedCameraView>(INITIAL_SHARED_CAMERA);
   const [cameraSyncEnabled, setCameraSyncEnabled] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [tourDone, setTourDone] = useState<string[]>([]);
+  const markTourStep = useCallback((step: string) => {
+    setTourDone((prev) => (prev.includes(step) ? prev : [...prev, step]));
+  }, []);
   const [showGuide, setShowGuide] = useState(() => {
     try {
       return window.localStorage.getItem(GUIDE_DISMISSED_KEY) !== '1';
@@ -594,18 +598,74 @@ export default function App() {
         </header>
 
         {showGuide && (
-          <section className="card guide-card" aria-label="이 데모에서 볼 것">
+          <section className="card guide-card" aria-label="30초 인터랙티브 투어">
             <div className="row-between">
-              <h2>이 데모에서 볼 것</h2>
+              <h2>30초 인터랙티브 투어 ({tourDone.length}/3)</h2>
               <button type="button" className="mini-btn ghost-btn" onClick={dismissGuide} aria-label="안내 닫기">
                 닫기
               </button>
             </div>
-            <ol className="guide-list">
-              <li>오른쪽 위 <strong>추천 시나리오</strong>를 누르면 지하단면·공간필터·사고 리플레이가 바로 재현됩니다.</li>
-              <li>2D 지도에서 범위를 고르면 3D 설비가 같은 범위로 걸러집니다.</li>
-              <li>서버 없이 샘플 데이터로 동작하며, 설비를 클릭하면 상세 정보가 왼쪽에 표시됩니다.</li>
-            </ol>
+            <div className="tour-steps">
+              <button
+                type="button"
+                className={`tour-step-btn ${tourDone.includes('sync') ? 'done' : ''}`}
+                onClick={() => {
+                  setReplayMode(false);
+                  setSectionLine(PRESET_EXCAVATION_LINE);
+                  setShowSubsurface3D(true);
+                  setViewMode((m) => (m === '3D' ? 'SPLIT' : '3D'));
+                  markTourStep('sync');
+                  trackPortfolioAction('twin_preset_selected', 'subsurface');
+                }}
+              >
+                <span>{tourDone.includes('sync') ? '✓' : '1'}</span>
+                <span>2D↔3D 동기화 · 지하관로 투시 전환</span>
+              </button>
+              <button
+                type="button"
+                className={`tour-step-btn ${tourDone.includes('replay') ? 'done' : ''}`}
+                onClick={() => {
+                  setViewMode('3D');
+                  setReplayMode(true);
+                  setReplayTick(12);
+                  setReplayPlaying(true);
+                  markTourStep('replay');
+                  trackPortfolioAction('twin_replay_started', 'replay');
+                }}
+              >
+                <span>{tourDone.includes('replay') ? '✓' : '2'}</span>
+                <span>60틱 열·진동 사고 리플레이 재생</span>
+              </button>
+              <button
+                type="button"
+                className={`tour-step-btn ${tourDone.includes('auth') ? 'done' : ''}`}
+                onClick={() => {
+                  setReplayPlaying(false);
+                  setViewMode('MONITOR');
+                  setMonitorTab('AUTH');
+                  markTourStep('auth');
+                  trackPortfolioAction('twin_preset_selected', 'auth');
+                }}
+              >
+                <span>{tourDone.includes('auth') ? '✓' : '3'}</span>
+                <span>통합 인증 · AES-256-GCM IV 회전 체험</span>
+              </button>
+            </div>
+            <div className="eco-cross-links">
+              <a href="https://duduri97.github.io/spatial-data-qa/?from=portfolio" target="_blank" rel="noreferrer">
+                PostGIS QA 보정 ↗
+              </a>
+              <a
+                href="https://github.com/duduri97/spatial-openapi-sdk/blob/main/docs/LOAD_TEST_REPORT.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                11k TPS 부하 리포트 ↗
+              </a>
+              <a href="https://github.com/duduri97" target="_blank" rel="noreferrer">
+                GitHub ↗
+              </a>
+            </div>
           </section>
         )}
 
