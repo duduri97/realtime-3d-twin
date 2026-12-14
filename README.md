@@ -1,55 +1,91 @@
-# realtime-3d-twin
+# realtime-3d-twin (`v2.7.0`)
 
 [![Deploy to GitHub Pages](https://github.com/duduri97/realtime-3d-twin/actions/workflows/deploy.yml/badge.svg)](https://github.com/duduri97/realtime-3d-twin/actions/workflows/deploy.yml)
-![Stack](https://img.shields.io/badge/Three.js%20%2B%20OpenLayers-React%2019%20%C2%B7%20TypeScript-0ea5e9)
+[![Vitest 25/25 + Playwright E2E](https://img.shields.io/badge/Tests-25%2F25_Vitest_%2B_Playwright_E2E-10b981)](https://github.com/duduri97/realtime-3d-twin/actions)
+![Stack](https://img.shields.io/badge/Three.js_%2B_OpenLayers-React_19_%C2%B7_TypeScript-0ea5e9)
 
-> **OpenLayers 2D WMS/MVT 지도 + Three.js `InstancedMesh` 3D 디지털 트윈 통합 지오스페이셜 관제 플랫폼**  
-> 별도 서버 설치 없이 브라우저에서 즉시 동작하는 **Standalone 모드**와 4-Repo 백엔드(`spatial-openapi-sdk`, `sql-tuning-lab`, `spatial-data-qa`) 실시간 연동 모드를 동시에 지원합니다.
->
-> **English TL;DR**: Browser-native 2D/3D geospatial digital twin (OpenLayers + Three.js `InstancedMesh`, **10,000 nodes in 1 draw call** via Web Worker, bidirectional 2D↔3D camera/heading sync, `EPSG:5186` subsurface cross-section, and interactive Web Crypto `AES-256-GCM` auth inspector). Zero-setup live demo on GitHub Pages.
+> **Ecosystem Navigation**: [🌐 Tool Hub (`duduri97.github.io`)](https://duduri97.github.io/?from=github) · [**🧊 `realtime-3d-twin`**](https://github.com/duduri97/realtime-3d-twin) · [🛡️ `spatial-openapi-sdk`](https://github.com/duduri97/spatial-openapi-sdk) · [⚡ `sql-tuning-lab`](https://github.com/duduri97/sql-tuning-lab) · [🗺️ `spatial-data-qa`](https://github.com/duduri97/spatial-data-qa) · [👤 Profile](https://github.com/duduri97)
+
+**OpenLayers 2D WMS/MVT 지도 + Three.js `InstancedMesh` 3D 디지털 트윈 통합 지오스페이셜 플랫폼**  
+별도 백엔드 설치 없이 브라우저 단독으로 즉시 동작하는 **Standalone 모드**와 4-Repo 백엔드(`spatial-openapi-sdk`, `sql-tuning-lab`, `spatial-data-qa`) 실시간 연동 모드를 모두 지원합니다.
+
+> **English Overview**: Browser-native 2D/3D geospatial digital twin built with **OpenLayers + Three.js + React 19 + TypeScript**. Renders **10,000 equipment nodes in 1 draw call** (`InstancedMesh` + Web Worker + Relative-To-Center local origin reducing Float32 jitter from `456.3mm` to `0.008mm`), features a custom **`dFdx/dFdy` screen-space white-massing GLSL shader**, **bidirectional 2D ↔ 3D spherical camera/heading sync**, **`EPSG:5186` subsurface utility cross-sections**, **7-utility excavation clearance reports**, and a **2-pass BFS underground pipe-break & valve isolation simulator**.
 
 [![Realtime 3D Digital Twin Interactive Tour](docs/demo-tour.gif)](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=subsurface)
 
-## 만든 배경
+---
 
-- **실무 경험:** 반도체 제조공정 디지털 트윈에서 센서 데이터를 3D 설비 화면에 연결하고, 같은 형상의 설비를 `InstancedMesh`로 묶어 렌더링 부담을 줄였습니다. 3D 산단 플랫폼에서는 지하시설물 지형 단면 기능을 개발했습니다.
-- **이 저장소에서 한 것:** 회사 데이터 없이 합성 설비·관로 데이터로 2D 지도(OpenLayers)와 3D 화면(Three.js)을 연동하고, 지하 단면·공간필터·사고 리플레이를 브라우저만으로 재현했습니다.
-- **실무와의 연결:** 기준값 초과 알람, 대량 설비 렌더링, 좌표계 변환(EPSG:5186)처럼 실무에서 다룬 부분을 테스트와 E2E로 다시 검증했습니다.
+## 🎯 1-Click Live Scenarios (Zero Setup in Browser)
 
-## 🎯 10초 원클릭 라이브 시나리오 (설치 없이 즉시 실행)
+| Scenario | Core Engineering Point | Launch |
+| :--- | :--- | :---: |
+| **① Subsurface Cross-Section (`EPSG:5186`)** | Eliminates `+26.1%` Web Mercator length distortion · 6-utility SVG longitudinal profile + 3D trench volume + **7-utility clearance JSON report** | [**▶ Open**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=subsurface) |
+| **② Parallel Trench Intrusion (`denom == 0`)** | Detects collinear parallel excavation blind spots via segment-to-segment distance & `±1.1m` 2D/3D trench corridor buffer | [**▶ Open**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=parallel) |
+| **③ 2D → 3D Spatial Polygon Filter & RTC** | OpenLayers polygon/radius drawing → `InstancedMesh` 1-Draw-Call partial highlight + Float32 vs RTC precision inspector | [**▶ Open**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=filter) |
+| **④ 60-Tick Incident Replay (`10,000` Nodes)** | Offloads `10,000`-node thermal/vibration propagation to a **Web Worker** + MVT vector tile overlay | [**▶ Open**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=replay) |
+| **⑤ Master Reconciliation & Circuit Breaker** | Zero-Redis Partial Unique Index lock · pure-function Diff Planner (`Dry-Run`) · `EMPTY_SOURCE` & `>20% MASS_STOP` circuit breaker | [**▶ Open**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=reconcile) |
+| **⑥ Unified Auth & `AES-256-GCM` Inspector** | Browser Web Crypto `AES-256-GCM` (random 96-bit IV rotation) + `HMAC-SHA256` Blind Index + one-time SSO Nonce (`409` replay block) | [**▶ Open**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=auth) |
 
-| 시나리오 | 핵심 엔지니어링 검증 포인트 | 바로 열기 |
-| --- | --- | --- |
-| **① 사선 지하단면 (A→B)** | `EPSG:5186` 실거리 투영(`+26.1%` 왜곡 방지) · 6종 매설관로 종단면 SVG & 3D 트렌치 볼륨 | [**▶ 사선 지하단면 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=subsurface) |
-| **② 평행 근접굴착 (`denom == 0`)** | 중심선 교차가 `0`건인 평행 굴착 사각지대를 **트렌치 반폭 버퍼(`±1.1m`)**로 탐지 | [**▶ 평행굴착 위험탐지 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=parallel) |
-| **③ 2D → 3D 공간필터** | OpenLayers 다각형·반경 영역 Ray-Casting → `InstancedMesh` 1-Draw-Call 부분 하이라이트 | [**▶ 2D→3D 공간필터 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=filter) |
-| **④ 75% 로그 프루닝 콘솔** | 24h API 트래픽 · `X-Request-Id` 추적 · 75% 롤업 프루닝 시뮬레이터 · 보안 CSV 내보내기 | [**▶ 로그 관제 콘솔 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=monitor) |
-| **⑤ 60틱 사고 리플레이** | 60틱 열·진동 이상 전파 타임슬라이더 스크러버 · `10,000대` Web Worker 연산 분리 · MVT 벡터 타일 모드 | [**▶ 60틱 사고리플레이 열기**](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=replay) |
+![2D/3D Subsurface Utility Cross-Section & Trench Corridor View](docs/preview-v160-subsurface.png)
 
-![2D/3D 지하 매설관로 단면 및 트렌치 복도 통합 관제 화면](docs/preview-v160-subsurface.png)
+---
 
-## 주요 기능
+## 🏗️ System & Rendering Architecture
 
-1. **평행 굴착 트렌치 복도 버퍼 (`trenchHalfWidth`) & URL 퍼머링크 공유**
-   - 1차원 선분 교차(`denom == 0`)만으로는 놓치기 쉬운 **평행 매설관로 측방 침범(`CRITICAL_PARALLEL_INTRUSION`)**을 선분-대-선분 최단거리(`segmentToSegmentDistance2D`)와 2D/3D 트렌치 볼륨으로 실시간 시각화합니다.
-   - 상단 시나리오 칩 및 **`🔗 현재 뷰 링크 복사` (`#view=...&sec=...&depth=...&trench=...`)**로 현재 분석 상태를 URL 하나로 즉시 재현·공유할 수 있습니다.
-2. **2D 절단선(A→B) 드로잉 → 지하 매설관로 2D 종단면도 & 3D 지하 파이프 뷰**
-   - 한국 중부원점(`EPSG:5186`, Web Mercator `+26.1%` 길이 왜곡 보정) 기준으로 지하 합성 관로망(상수·154kV 전력구·광통신·열배관)과의 교차 거리(`Chainage m`), 관정/관저 심도(`GL -m`), 굴착 안전이격(`<0.8m`)을 산출합니다.
-3. **2D 다각형·반경 드로잉 → 3D 설비 실시간 공간 필터링**
-   - `Polygon` / `Circle`(32각 폴리곤) 영역 내부 설비를 Ray-Casting으로 판별하여 `InstancedMesh` 재생성 없이(1 Draw Call 유지) 시안(Cyan) 볼륨 펜스 및 외부 감광(Dimming)을 동기화합니다.
-4. **RTC 로컬 원점 (`lx, ly, lz`) vs Direct Float32 정밀도 비교**
-   - 대규모 투영좌표(`EPSG:3857` 약 1,413만 m) GPU `Float32` 직접 업로드 시 발생하는 양자화 떨림(`~456.3mm`)과 CPU 64비트 기준점 차감(**RTC 로컬 원점**, 오차 `0.008mm` 이하)을 실시간 비교합니다.
-5. **대규모 3D 최적화 (`InstancedMesh`) · 단면 절토 (`ClippingPlane`) · QA 안전구역 연동**
-   - 2,500대 가상 설비 60fps 1-Draw-Call 렌더링, `ClippingPlane` 단면 절토 슬라이더, `spatial-data-qa` 발행 안전구역 2D/3D 시각화 및 구역 내 이상 설비 실시간 감지
-6. **사용자·API 로그 모니터링 콘솔 (`MONITOR`)**
-   - 24시간 호출 추이, `X-Request-Id` 상관관계 및 `401/403/429` 보안차단 조회, 수식 인젝션 방어 CSV 내보내기, 75% 상세 로그 프루닝 시뮬레이터
+```mermaid
+flowchart LR
+    OL["OpenLayers 2D Map (WMS / MVT .pbf)"] <-->|"Spherical -45 deg Target Sync & SwitchRaceGuard"| THREE["Three.js 3D Scene (InstancedMesh 1 Draw Call)"]
+    WORKER["Web Worker (10,000 Nodes @ 60 Ticks)"] -->|"Float32 Matrix / Color Buffer"| THREE
+    GLSL["dFdx/dFdy White-Massing GLSL + Timeseries VRAM Trimmer"] --> THREE
+    BFS["2-Pass BFS Utility Valve Isolation Engine"] --> UI["Interactive SVG Schematic & Emergency JSON"]
+```
 
-## 빠른 실행
+---
+
+## 🔬 Engineering Deep-Dives (`v1.9 ~ v2.7`)
+
+### 1. Screen-Space `dFdx/dFdy` White-Massing GLSL Shader & Timeseries VRAM Trimming (`v2.2`)
+- **Problem**: Large urban building meshes often lack clean vertex normals or consume excessive VRAM when loading multi-year (`2022 / 2024 / 2026`) historical snapshots simultaneously, while switching to 2D-only mode wasted GPU cycles.
+- **Solution** (`src/buildingShader.ts`, `src/timeseriesVram.ts`):
+  - Reconstructs crisp facet normals on the GPU in the fragment shader via screen-space derivatives `normalize(cross(dFdx(vViewPos), dFdy(vViewPos)))` with an isolated `u_alpha` uniform so transparency sliders never mutate shared material palettes.
+  - Enforces a **Timeseries VRAM Budget Trimmer** that disposes inactive-year geometry/material buffers beyond the LRU window, **pauses the WebGL `requestAnimationFrame` loop (`0 FPS`)** in `2D`/`MONITOR` mode, and guards rapid 2D↔3D toggles with monotonic generation tokens (`SwitchRaceGuard`).
+
+```glsl
+// Reconstruct flat architectural massing normals without vertex normal buffers
+vec3 fdx = dFdx(vViewPosition);
+vec3 fdy = dFdy(vViewPosition);
+vec3 normal = normalize(cross(fdx, fdy));
+float keyLight = max(dot(normal, normalize(vec3(0.45, 0.78, 0.42))), 0.0);
+float hemi = 0.55 + 0.45 * normal.y;
+vec3 shaded = u_baseColor * (0.42 * hemi + 0.58 * keyLight);
+gl_FragColor = vec4(shaded, u_alpha);
+```
+
+### 2. Bidirectional 2D ↔ 3D Camera, Zoom & Bearing Sync (`v1.9`)
+- **Problem**: Syncing a top-down 2D OpenLayers `View` `(center, resolution, rotation)` with a `-45°` pitched 3D perspective camera causes feedback loops and coordinate drift if camera position is mapped directly instead of ground-target intersection.
+- **Solution** (`src/cameraSync.ts`): Computes exact `y = 0` ground-plane ray intersection as the shared pivot, applies spherical offset `(distance = resolutionMpp * fovScale, pitch = 45°, azimuth = -olRotation)`, and suppresses echo updates via source-version tagging (`3/3` unit tests).
+
+### 3. 2-Pass BFS Underground Pipe Rupture & Valve Isolation Simulator (`v2.7`)
+- **Problem**: When an underground water, gas, or power main ruptures, operators must immediately identify (1) the **minimum nearest valves/switches to close** to isolate the leak, and (2) **all downstream buildings that lose supply** once those valves are shut.
+- **Solution** (`src/utilityValveGraph.ts`, `src/ValveIsolationPanel.tsx`):
+  1. **Pass 1 (Isolation Zone BFS)**: Expands from both endpoints of the ruptured pipe segment, halting whenever a `VALVE` node is encountered (recording `valvesToClose` without crossing through).
+  2. **Pass 2 (Supply Reachability BFS)**: Traverses from all `SOURCE` nodes (pumping station / regulator / substation) while excluding `brokenPipe` and `valvesToClose`; every unreached `BUILDING` node is classified as impacted (`단수` / `가스차단` / `정전`) with household totals and one-click JSON emergency report export.
+- **Also included (`v2.6`)**: **Workspace View Bookmarks** (up to 5 camera/shader/year presets in `localStorage` with monotonic collision-free IDs) + **7-Utility Excavation Clearance Safety Report** (`Water, Sewer, Gas, Power, Telecom, District Heat, Pipeline`) + **Custom GeoJSON/CSV Drag-and-Drop 3D Viewer & PNG Capture**.
+
+### 4. Relative-To-Center (RTC) Float32 Precision (`456.3mm → 0.008mm`)
+- Uploading large `EPSG:3857` coordinates (`~14,135,000m`) directly into WebGL `Float32Array` matrices causes `~456.3mm` vertex snapping jitter (`23-bit` mantissa limit). Subtracting a Float64 local origin `(ORIGIN_X, ORIGIN_Y)` on the CPU before GPU upload reduces quantization error below **`0.008mm`**.
+
+---
+
+## ⚡ Quick Start & Automated Verification
 
 ```bash
 npm install
-npm test
-npm run dev
+npm test          # Runs 25/25 Vitest unit suites (CRS, RTC, 2D<->3D sync, VRAM, bookmarks, BFS valves)
+npm run build     # TypeScript strict check + Vite production bundle
+npm run test:e2e  # Playwright Chromium headless E2E suite
 ```
 
-Docker 풀스택 기동 시 루트 `docker-compose.ecosystem.yml`을 통해 `:5173` 컨테이너로 함께 실행됩니다.
+## License
+
+[MIT](./LICENSE)
