@@ -146,7 +146,14 @@ export default function App() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [tourDone, setTourDone] = useState<string[]>([]);
   const markTourStep = useCallback((step: string) => {
-    setTourDone((prev) => (prev.includes(step) ? prev : [...prev, step]));
+    setTourDone((prev) => {
+      if (prev.includes(step)) return prev;
+      const next = [...prev, step];
+      if (next.length >= 4) {
+        trackPortfolioAction('twin_mission_completed');
+      }
+      return next;
+    });
   }, []);
   const [showGuide, setShowGuide] = useState(() => {
     try {
@@ -663,7 +670,7 @@ export default function App() {
         {showGuide && (
           <section className="card guide-card" aria-label="30초 인터랙티브 투어">
             <div className="row-between">
-              <h2>30초 인터랙티브 투어 ({tourDone.length}/3)</h2>
+              <h2>30초 인터랙티브 미션 ({tourDone.length}/4){tourDone.length >= 4 ? ' 🎉 완료!' : ''}</h2>
               <button type="button" className="mini-btn ghost-btn" onClick={dismissGuide} aria-label="안내 닫기">
                 닫기
               </button>
@@ -712,6 +719,18 @@ export default function App() {
               >
                 <span>{tourDone.includes('auth') ? '✓' : '3'}</span>
                 <span>통합 인증 · AES-256-GCM IV 회전 체험</span>
+              </button>
+              <button
+                type="button"
+                className={`tour-step-btn ${tourDone.includes('valve') ? 'done' : ''}`}
+                onClick={() => {
+                  setShowValveSim(true);
+                  markTourStep('valve');
+                  trackPortfolioAction('twin_valve_simulated');
+                }}
+              >
+                <span>{tourDone.includes('valve') ? '✓' : '4'}</span>
+                <span>BFS 지하관망 사고 · 밸브 차단 시뮬레이션</span>
               </button>
             </div>
             <div className="eco-cross-links">
@@ -1034,7 +1053,16 @@ export default function App() {
               <button
                 type="button"
                 className={showValveSim ? 'mini-btn active' : 'mini-btn ghost-btn'}
-                onClick={() => setShowValveSim((v) => !v)}
+                onClick={() => {
+                  setShowValveSim((v) => {
+                    const next = !v;
+                    if (next) {
+                      markTourStep('valve');
+                      trackPortfolioAction('twin_valve_simulated');
+                    }
+                    return next;
+                  });
+                }}
               >
                 관망 밸브 차단 시뮬레이터
               </button>
