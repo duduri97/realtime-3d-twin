@@ -44,6 +44,7 @@ import { IncidentReplayDock } from './IncidentReplayDock';
 import { trackPortfolioAction } from './portfolioAnalytics';
 
 const GUIDE_DISMISSED_KEY = 'twin-demo-guide-dismissed';
+const START_NUDGE_DELAY_MS = 4_000;
 const STANDALONE_TEXT = '단독 실행(샘플)';
 const localizeSourceLabel = (label: string) => label.replace(/^STANDALONE/, '단독 실행 ·');
 import {
@@ -169,6 +170,21 @@ export default function App() {
     } catch {
       /* 저장소를 쓸 수 없는 환경에서는 이번 방문에만 닫는다 */
     }
+  }, []);
+  const startReplayTour = useCallback(() => {
+    setViewMode('3D');
+    setReplayMode(true);
+    setReplayTick(12);
+    setReplayPlaying(true);
+    markTourStep('replay');
+    trackPortfolioAction('twin_replay_started', 'replay');
+  }, [markTourStep]);
+  // 사이드바 미션을 못 본 방문자를 위해, 잠시 조작이 없으면 3D 화면 위에 시작 버튼 하나를 띄운다.
+  const [startNudgeReady, setStartNudgeReady] = useState(false);
+  const [startNudgeClosed, setStartNudgeClosed] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setStartNudgeReady(true), START_NUDGE_DELAY_MS);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const [revision, setRevision] = useState(0);
@@ -631,6 +647,8 @@ export default function App() {
     viewMode === 'SPLIT' && !sectionLine && Boolean(spatialFilter);
   const render3DPaused = viewMode === '2D' || viewMode === 'MONITOR';
   const showReplayDock = replayMode && viewMode !== 'MONITOR';
+  const showStartNudge = startNudgeReady && !startNudgeClosed && tourDone.length === 0 &&
+    !replayMode && !selected && !showValveSim && viewMode !== 'MONITOR';
 
   return (
     <div className={showReplayDock ? 'layout layout-replay' : 'layout'}>
@@ -694,14 +712,7 @@ export default function App() {
               <button
                 type="button"
                 className={`tour-step-btn ${tourDone.includes('replay') ? 'done' : ''}`}
-                onClick={() => {
-                  setViewMode('3D');
-                  setReplayMode(true);
-                  setReplayTick(12);
-                  setReplayPlaying(true);
-                  markTourStep('replay');
-                  trackPortfolioAction('twin_replay_started', 'replay');
-                }}
+                onClick={startReplayTour}
               >
                 <span>{tourDone.includes('replay') ? '✓' : '2'}</span>
                 <span>60틱 열·진동 사고 리플레이 재생</span>
@@ -1161,6 +1172,22 @@ export default function App() {
       </aside>
 
       <main className="viewport">
+        {showStartNudge && (
+          <div className="start-nudge" role="region" aria-label="데모 시작 안내">
+            <button type="button" className="start-nudge-btn" onClick={startReplayTour}>
+              ▶ 사고 리플레이 재생
+            </button>
+            <span className="start-nudge-hint">열·진동 이상이 퍼지는 60틱을 재생합니다</span>
+            <button
+              type="button"
+              className="start-nudge-close"
+              onClick={() => setStartNudgeClosed(true)}
+              aria-label="시작 안내 닫기"
+            >
+              ×
+            </button>
+          </div>
+        )}
         <div className="view-mode-bar">
           <div className="mode-tabs" role="tablist" aria-label="뷰포트 전환">
             <button
