@@ -930,3 +930,28 @@ input[type="range"] {
 @media (max-width: 560px) {
   .start-nudge-hint { display: none; }
 }
+
+/* First screen: four tour cards, everything technical inside one drawer. */
+.tour-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tour-step-btn { align-items: flex-start; padding: 10px; border-radius: 10px; min-height: 76px; }
+.tour-step-btn > span:last-child { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.tour-step-btn strong { font-size: 13px; color: var(--text-main); }
+.tour-step-btn small { font-size: 11.5px; line-height: 1.4; color: var(--text-muted); }
+.tour-step-btn.done strong { color: #a7f3d0; }
+.tour-count { font-size: 11px; font-weight: 600; color: var(--text-muted); margin-left: 4px; }
+.more-drawer { display: flex; flex-direction: column; }
+.more-drawer > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  color: var(--text-sub);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.more-drawer > summary::-webkit-details-marker { display: none; }
+.more-drawer > summary::after { content: ' ▾'; color: var(--text-muted); }
+.more-drawer[open] > summary::after { content: ' ▴'; }
+.more-drawer > summary:hover { border-color: var(--border-strong); color: var(--text-main); }
+.more-drawer > .card { margin-top: 11px; }

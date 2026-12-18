@@ -25,7 +25,7 @@ export function IncidentReplayDock({
     <section className="replay-dock" aria-label="60틱 사고 리플레이 타임라인">
       <div className="replay-header">
         <div className="replay-title-group">
-          <span className="dock-eyebrow replay-eyebrow">INCIDENT REPLAY</span>
+          <span className="dock-eyebrow replay-eyebrow">사고 다시 보기</span>
           <strong>사고 리플레이 타임라인</strong>
           <button type="button" className="replay-play-button" onClick={onTogglePlay}>
             <span aria-hidden="true">{playing ? '⏸' : '▶'}</span>

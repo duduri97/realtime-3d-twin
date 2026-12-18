@@ -677,7 +677,7 @@ export function Map2DPanel({
       <div className="map2d-toolbar">
         <div className="tool-cluster" role="group" aria-label="배경 및 WMS 레이어 설정">
           <select aria-label="배경지도 선택" value={baseStyle} onChange={(e) => setBaseStyle(e.target.value as 'DARK' | 'OSM')}>
-            <option value="DARK">Dark 관제지도</option>
+            <option value="DARK">어두운 지도</option>
             <option value="OSM">OSM 일반지도</option>
           </select>
 
@@ -685,7 +685,7 @@ export function Map2DPanel({
             <option value="AUTO_8080">WMS PNG (:8080 Built-in)</option>
             <option value="MVT_VECTOR_8080">Vector Tile MVT .pbf (:8080 · -90% 대역폭)</option>
             <option value="GEOSERVER_8600">WMS PNG (:8600 GeoServer)</option>
-            <option value="OFFLINE_CANVAS">WMS Offline 래스터</option>
+            <option value="OFFLINE_CANVAS">오프라인 이미지 지도</option>
           </select>
 
           <label className="chk">
@@ -775,7 +775,7 @@ export function Map2DPanel({
               );
             }}
           >
-            평행 단면(denom=0)
+            평행 단면
           </button>
 
           {spatialFilter && (

@@ -53,7 +53,7 @@ export function SubsurfaceSectionPanel({
     <section className="subsurface-dock" aria-label="지하 매설관로 2D 종단면도 및 굴착 안전이격 분석">
       <div className="subsurface-header">
         <div className="subsurface-title-group">
-          <span className="dock-eyebrow">SUBSURFACE SECTION</span>
+          <span className="dock-eyebrow">땅속 관로 단면</span>
           <strong>{sectionLine.label}</strong>
           <span className="source-badge sim">{report.sourceLabel}</span>
           <span className="subsurface-meta">
@@ -76,7 +76,7 @@ export function SubsurfaceSectionPanel({
               className={`seg-btn ${sectionLine.label === PRESET_PARALLEL_TRENCH_LINE.label ? 'active' : ''}`}
               onClick={() => onSelectPresetLine(PRESET_PARALLEL_TRENCH_LINE)}
             >
-              평행 근접굴착(denom=0)
+              평행 근접 굴착
             </button>
           </div>
           <label className="inline-slider">

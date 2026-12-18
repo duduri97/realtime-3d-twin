@@ -674,21 +674,20 @@ export default function App() {
       <aside className="sidebar">
         <header className="brand-header">
           <div className="brand-top">
-            <h1>Realtime 3D Digital Twin</h1>
+            <h1>3D 디지털 트윈</h1>
             <span className="ver-pill">공개 데모</span>
           </div>
-          <p className="sub">2D↔3D Sync · Unified Auth/PII Crypto · MVT · Replay</p>
+          <p className="sub">2D 지도와 3D 장면이 함께 움직여요. 아래 카드로 둘러보세요.</p>
           <div className="eco-cross-links" style={{ marginTop: 6, paddingTop: 6 }} aria-label="공통 포털 이동">
-            <a href="https://duduri97.github.io/">포털 홈</a>
-            <a href="https://duduri97.github.io/spatial-data-qa/?from=portfolio#crs-tools" target="_blank" rel="noreferrer">좌표변환 · 품질프로파일러 ↗</a>
+            <a href="https://duduri97.github.io/#projects">← duduri97</a>
             <a href="https://github.com/duduri97" target="_blank" rel="noreferrer">GitHub ↗</a>
           </div>
         </header>
 
         {showGuide && (
-          <section className="card guide-card" aria-label="30초 인터랙티브 투어">
+          <section className="card guide-card" aria-label="둘러보기">
             <div className="row-between">
-              <h2>30초 인터랙티브 미션 ({tourDone.length}/4){tourDone.length >= 4 ? ' 🎉 완료!' : ''}</h2>
+              <h2>둘러보기 <small className="tour-count">{tourDone.length}/4</small>{tourDone.length >= 4 ? ' 🎉' : ''}</h2>
               <button type="button" className="mini-btn ghost-btn" onClick={dismissGuide} aria-label="안내 닫기">
                 닫기
               </button>
@@ -707,7 +706,7 @@ export default function App() {
                 }}
               >
                 <span>{tourDone.includes('sync') ? '✓' : '1'}</span>
-                <span>2D↔3D 동기화 · 지하관로 투시 전환</span>
+                <span><strong>땅속 관로 단면</strong><small>땅을 잘라 관로 6종을 봐요</small></span>
               </button>
               <button
                 type="button"
@@ -715,7 +714,7 @@ export default function App() {
                 onClick={startReplayTour}
               >
                 <span>{tourDone.includes('replay') ? '✓' : '2'}</span>
-                <span>60틱 열·진동 사고 리플레이 재생</span>
+                <span><strong>사고 다시 보기</strong><small>이상이 퍼지는 60단계를 재생해요</small></span>
               </button>
               <button
                 type="button"
@@ -729,7 +728,7 @@ export default function App() {
                 }}
               >
                 <span>{tourDone.includes('auth') ? '✓' : '3'}</span>
-                <span>통합 인증 · AES-256-GCM IV 회전 체험</span>
+                <span><strong>로그인 · 암호화</strong><small>개인정보 암호화를 눈으로 봐요</small></span>
               </button>
               <button
                 type="button"
@@ -741,27 +740,14 @@ export default function App() {
                 }}
               >
                 <span>{tourDone.includes('valve') ? '✓' : '4'}</span>
-                <span>BFS 지하관망 사고 · 밸브 차단 시뮬레이션</span>
+                <span><strong>밸브 잠그기</strong><small>터진 관로를 막을 밸브를 찾아요</small></span>
               </button>
-            </div>
-            <div className="eco-cross-links">
-              <a href="https://duduri97.github.io/spatial-data-qa/?from=portfolio" target="_blank" rel="noreferrer">
-                PostGIS QA 보정 ↗
-              </a>
-              <a
-                href="https://github.com/duduri97/spatial-openapi-sdk/blob/main/docs/LOAD_TEST_REPORT.md"
-                target="_blank"
-                rel="noreferrer"
-              >
-                11k TPS 부하 리포트 ↗
-              </a>
-              <a href="https://github.com/duduri97" target="_blank" rel="noreferrer">
-                GitHub ↗
-              </a>
             </div>
           </section>
         )}
 
+        <details className="more-drawer">
+          <summary>자세히 · 기술 지표와 설정</summary>
         <section className="card">
           <div className="row-between">
             <h2>4-Repo 생태계 연동 상태</h2>
@@ -1169,6 +1155,7 @@ export default function App() {
             {showValveSim && <ValveIsolationPanel onClose={() => setShowValveSim(false)} />}
           </div>
         </section>
+        </details>
       </aside>
 
       <main className="viewport">
@@ -1198,7 +1185,7 @@ export default function App() {
                 emitUserBeacon('PAGE_VIEW', '2D·3D 분할 관제 화면', 'SPLIT_VIEW', 0, conn.spatialOnline);
               }}
             >
-              2D WMS · 3D 트윈 분할
+              2D + 3D
             </button>
             <button
               type="button"
@@ -1208,7 +1195,7 @@ export default function App() {
                 emitUserBeacon('PAGE_VIEW', '3D 디지털 트윈 화면', '3D_TWIN', 0, conn.spatialOnline);
               }}
             >
-              3D 디지털 트윈
+              3D
             </button>
             <button
               type="button"
@@ -1218,7 +1205,7 @@ export default function App() {
                 emitUserBeacon('PAGE_VIEW', '2D WMS 이미지 지도 화면', 'WMS_MAP', 0, conn.spatialOnline);
               }}
             >
-              2D 이미지 지도 (WMS)
+              2D 지도
             </button>
             <button
               type="button"
@@ -1228,12 +1215,12 @@ export default function App() {
                 emitUserBeacon('PAGE_VIEW', '사용자·API 로그 모니터링 콘솔', 'LOG_MONITOR', 0, conn.spatialOnline);
               }}
             >
-              사용자·API 로그 모니터
+              로그
             </button>
           </div>
 
           <div className="showcase-strip" aria-label="핵심 시나리오 딥링크 프리셋">
-            <span className="showcase-label">추천 시나리오</span>
+            <span className="showcase-label">바로 보기</span>
             <button
               type="button"
               className={`preset-chip ${isSubsurfaceCrossActive ? 'active-chip' : ''}`}
@@ -1246,7 +1233,7 @@ export default function App() {
               className={`preset-chip ${isSpatialFilterActive ? 'active-chip' : ''}`}
               onClick={() => applyPresetScenario('filter')}
             >
-              2D→3D 공간필터
+              범위로 거르기
             </button>
             <button
               type="button"
@@ -1263,14 +1250,14 @@ export default function App() {
                   className={`preset-chip ${isParallelTrenchActive ? 'active-chip' : ''}`}
                   onClick={() => applyPresetScenario('parallel')}
                 >
-                  평행굴착 판정(denom=0)
+                  근접 굴착 찾기
                 </button>
                 <button
                   type="button"
                   className={`preset-chip ${viewMode === 'MONITOR' ? 'active-chip' : ''}`}
                   onClick={() => applyPresetScenario('monitor')}
                 >
-                  로그 관제(75% 프루닝)
+                  로그 보기
                 </button>
                 <button
                   type="button"
@@ -1278,7 +1265,7 @@ export default function App() {
                   onClick={() => setCameraSyncEnabled((v) => !v)}
                   title="2D 지도와 3D 카메라의 중심 좌표·줌·방위각을 양방향으로 실시간 동기화합니다"
                 >
-                  {cameraSyncEnabled ? '2D↔3D 시점 동기화 켜짐' : '2D↔3D 시점 동기화 꺼짐'}
+                  {cameraSyncEnabled ? '시점 함께 움직이기: 켜짐' : '시점 함께 움직이기: 꺼짐'}
                 </button>
               </div>
             </details>
@@ -1287,7 +1274,7 @@ export default function App() {
               className={copiedLink ? 'permalink-btn copied' : 'permalink-btn'}
               onClick={copyCurrentPermalink}
             >
-              {copiedLink ? '✓ 뷰 링크 복사됨' : '🔗 현재 뷰 링크 복사'}
+              {copiedLink ? '✓ 복사됨' : '🔗 링크 복사'}
             </button>
           </div>
         </div>

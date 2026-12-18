@@ -2,9 +2,9 @@ import { chromium } from 'playwright';
 
 const BASE = process.env.E2E_BASE_URL || 'http://127.0.0.1:4173';
 const scenarios = [
-  { hash: '#preset=subsurface', expectText: 'SUBSURFACE SECTION' },
+  { hash: '#preset=subsurface', expectText: '땅속 관로 단면', selector: '.dock-eyebrow >> text=땅속 관로 단면' },
   { hash: '#preset=parallel', expectText: '[평행 복도 버퍼 감지]' },
-  { hash: '#preset=replay', expectText: 'INCIDENT REPLAY' },
+  { hash: '#preset=replay', expectText: '사고 다시 보기', selector: '.dock-eyebrow >> text=사고 다시 보기' },
   { hash: '#preset=reconcile', expectText: '서킷브레이커 즉시 테스트' },
   { hash: '#preset=auth', expectText: 'IV 재암호화' },
 ];
@@ -18,7 +18,7 @@ try {
 
   for (const sc of scenarios) {
     await page.goto(`${BASE}/${sc.hash}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector(`text=${sc.expectText}`, { timeout: 10000 });
+    await page.waitForSelector(sc.selector ?? `text=${sc.expectText}`, { timeout: 10000 });
     console.log(`PASS E2E scenario: ${sc.hash} -> found "${sc.expectText}"`);
   }
 
@@ -46,10 +46,11 @@ try {
 
   // Verify 2D -> 3D camera-synced mode toggle, Compass HUD, White-Massing Shader & Timeseries VRAM
   await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
-  await page.click('text=2D 이미지 지도 (WMS)');
-  await page.waitForSelector('text=EPSG:3857', { timeout: 5000 });
-  await page.click('text=3D 디지털 트윈');
+  await page.getByRole('button', { name: '2D 지도', exact: true }).click();
+  await page.waitForSelector('text=EPSG:3857 (표시 WGS84)', { timeout: 5000 });
+  await page.getByRole('button', { name: '3D', exact: true }).click();
   await page.waitForSelector('button[aria-label="북향 및 기본 시점으로 정렬"]', { timeout: 5000 });
+  await page.click('summary:has-text("자세히")');
   await page.click('text=백색 셰이더 (dFdx/dFdy)');
   await page.click('text=2024년');
   await page.waitForSelector('text=투명도 u_alpha', { timeout: 5000 });
