@@ -1,6 +1,18 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  NodeGrid,
+  WALK_EYE_HEIGHT,
+  clampPitch,
+  clampToBounds,
+  lookPoint,
+  walkKeyFor,
+  walkStart,
+  walkStep,
+  walkVelocity,
+  type WalkKey,
+} from './walkMode';
 import type { EquipmentNode, EquipStatus } from './sensorStream';
 import { computeLocalOriginPrecision, type PrecisionMode } from './ecosystemClient';
 import {
@@ -117,6 +129,17 @@ export function TwinCanvas({
   onSelectNodeRef.current = onSelectNode;
   const onMetricsRef = useRef(onMetrics);
   onMetricsRef.current = onMetrics;
+  // "걸어서 보기": first-person walking; the render loop reads this ref.
+  const [walking, setWalking] = useState(false);
+  const walkRef = useRef({
+    on: false,
+    yaw: 0,
+    pitch: 0,
+    last: 0,
+    keys: new Set<WalkKey>(),
+    saved: null as { pos: THREE.Vector3; target: THREE.Vector3 } | null,
+    grid: new NodeGrid([]),
+  });
 
   useEffect(() => {
     const container = containerRef.current;
@@ -147,6 +170,12 @@ export function TwinCanvas({
     controls.dampingFactor = 0.08;
     controls.maxPolarAngle = Math.PI * 0.48;
     controlsRef.current = controls;
+    // A rebuilt scene starts in orbit view again.
+    if (walkRef.current.on) {
+      walkRef.current.on = false;
+      walkRef.current.keys.clear();
+      setWalking(false);
+    }
 
     // Initialize 3D camera at the exact synced 2D/shared geographic target & ground scale
     const initPose = cameraViewToThreePose(initialCameraRef.current, container.clientHeight || 640, 50);
@@ -273,6 +302,25 @@ export function TwinCanvas({
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
 
+    // Drag to look around while walking (orbit controls are off then).
+    let lookDrag: { id: number; x: number; y: number } | null = null;
+    const onLookDown = (e: PointerEvent) => {
+      if (walkRef.current.on) lookDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    };
+    const onLookMove = (e: PointerEvent) => {
+      if (!lookDrag || lookDrag.id !== e.pointerId || !walkRef.current.on) return;
+      walkRef.current.yaw -= (e.clientX - lookDrag.x) * 0.005;
+      walkRef.current.pitch = clampPitch(walkRef.current.pitch - (e.clientY - lookDrag.y) * 0.004);
+      lookDrag.x = e.clientX;
+      lookDrag.y = e.clientY;
+    };
+    const onLookUp = () => {
+      lookDrag = null;
+    };
+    renderer.domElement.addEventListener('pointerdown', onLookDown);
+    window.addEventListener('pointermove', onLookMove);
+    window.addEventListener('pointerup', onLookUp);
+
     const onResize = () => {
       if (!container || container.clientWidth === 0 || container.clientHeight === 0) return;
       camera.aspect = container.clientWidth / container.clientHeight;
@@ -292,14 +340,26 @@ export function TwinCanvas({
       if (pausedRef.current) {
         return;
       }
-      if (cameraTargetRef.current) {
-        camera.position.lerp(cameraTargetRef.current.pos, 0.08);
-        controls.target.lerp(cameraTargetRef.current.look, 0.08);
-        if (camera.position.distanceTo(cameraTargetRef.current.pos) < 0.3) {
-          cameraTargetRef.current = null;
+      const walk = walkRef.current;
+      if (walk.on) {
+        const now = performance.now();
+        const dt = Math.min(0.05, (now - walk.last) / 1000);
+        walk.last = now;
+        const [vx, vz] = walkVelocity(walk.keys, walk.yaw);
+        const [nx, nz] = walkStep(camera.position.x, camera.position.z, vx, vz, dt, walk.grid);
+        camera.position.set(nx, WALK_EYE_HEIGHT, nz);
+        const [lx, ly, lz] = lookPoint(nx, WALK_EYE_HEIGHT, nz, walk.yaw, walk.pitch);
+        camera.lookAt(lx, ly, lz);
+      } else {
+        if (cameraTargetRef.current) {
+          camera.position.lerp(cameraTargetRef.current.pos, 0.08);
+          controls.target.lerp(cameraTargetRef.current.look, 0.08);
+          if (camera.position.distanceTo(cameraTargetRef.current.pos) < 0.3) {
+            cameraTargetRef.current = null;
+          }
         }
+        controls.update();
       }
-      controls.update();
       renderer.render(scene, camera);
 
       frames++;
@@ -325,6 +385,9 @@ export function TwinCanvas({
       resizeObserver.disconnect();
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerdown', onLookDown);
+      window.removeEventListener('pointermove', onLookMove);
+      window.removeEventListener('pointerup', onLookUp);
       disposeObjectGroup(zoneGroup);
       disposeObjectGroup(filterGroup);
       disposeObjectGroup(corridorPipesGroup);
@@ -359,6 +422,7 @@ export function TwinCanvas({
   // Apply external 2D -> 3D camera sync or Compass North-Reset without feedback echo
   useEffect(() => {
     if (sharedCamera.version === 0 || sharedCamera.source === '3D') return;
+    if (walkRef.current.on) return;
     if (sharedCamera.source === '2D' && !cameraSyncEnabled) return;
     const camera = cameraRef.current;
     const controls = controlsRef.current;
@@ -695,7 +759,93 @@ export function TwinCanvas({
     }
   }, [captureSeq]);
 
-  return <div ref={containerRef} className="canvas-host" style={{ zoom: 1 }} />;
+  const toggleWalk = () => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+    const w = walkRef.current;
+    if (!w.on) {
+      w.saved = { pos: camera.position.clone(), target: controls.target.clone() };
+      cameraTargetRef.current = null;
+      controls.enabled = false;
+      // Stand at the edge of the equipment field and look into it; boxes block the way.
+      w.grid = new NodeGrid(nodesRef.current);
+      const start = walkStart(nodesRef.current);
+      w.yaw = start.yaw;
+      w.pitch = 0.12;
+      camera.position.set(start.x, WALK_EYE_HEIGHT, start.z);
+      w.keys.clear();
+      w.last = performance.now();
+      w.on = true;
+      setWalking(true);
+      containerRef.current?.querySelector('canvas')?.focus();
+    } else {
+      w.on = false;
+      w.keys.clear();
+      if (w.saved) {
+        camera.position.copy(w.saved.pos);
+        controls.target.copy(w.saved.target);
+      }
+      controls.enabled = true;
+      controls.update();
+      setWalking(false);
+    }
+  };
+  const toggleWalkRef = useRef(toggleWalk);
+  toggleWalkRef.current = toggleWalk;
+
+  // Keyboard while walking: WASD / arrows, Shift to run, Esc to stop.
+  useEffect(() => {
+    if (!walking) return;
+    const typing = (t: EventTarget | null) => t instanceof HTMLElement && t.closest('input, textarea, select, [contenteditable]') !== null;
+    const down = (e: KeyboardEvent) => {
+      if (typing(e.target)) return;
+      if (e.code === 'Escape') {
+        toggleWalkRef.current();
+        return;
+      }
+      const k = walkKeyFor(e.code);
+      if (!k) return;
+      walkRef.current.keys.add(k);
+      e.preventDefault();
+    };
+    const up = (e: KeyboardEvent) => {
+      const k = walkKeyFor(e.code);
+      if (k) walkRef.current.keys.delete(k);
+    };
+    const blur = () => walkRef.current.keys.clear();
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, [walking]);
+
+  return (
+    <div className="canvas-host walk-host">
+      <div ref={containerRef} className="canvas-host" style={{ zoom: 1 }} />
+      <button
+        type="button"
+        className={walking ? 'walk-toggle on' : 'walk-toggle'}
+        aria-pressed={walking}
+        onClick={toggleWalk}
+        title={walking ? 'Esc로도 끝낼 수 있어요' : '거리 높이에서 WASD로 걸어 다니며 봅니다'}
+      >
+        {walking ? '걷기 끝내기' : '🚶 걸어서 보기'}
+      </button>
+      {walking && (
+        <div className="walk-hint" role="status">
+          <kbd>W</kbd>
+          <kbd>A</kbd>
+          <kbd>S</kbd>
+          <kbd>D</kbd> 걷기 · <kbd>Shift</kbd> 달리기 · 끌어서 둘러보기 · <kbd>Esc</kbd> 끝내기
+        </div>
+      )}
+    </div>
+  );
 }
 
 function addExtrudedFence(

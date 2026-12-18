@@ -35,14 +35,14 @@ export function ValveIsolationPanel({ onClose }: { onClose: () => void }) {
         padding: 10,
         borderRadius: 10,
         background: 'rgba(2, 6, 23, 0.92)',
-        border: '1px solid rgba(56, 189, 248, 0.42)',
+        border: '1px solid rgba(129, 140, 248, 0.42)',
         display: 'grid',
         gap: 8,
       }}
       aria-label="지하관망 사고 밸브 차단 시뮬레이터"
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-        <strong style={{ fontSize: 12, color: '#7dd3fc' }}>🚨 지하관망 사고 · BFS 밸브 차단 시뮬레이터</strong>
+        <strong style={{ fontSize: 12, color: '#a5b4fc' }}>🚨 지하관망 사고 · BFS 밸브 차단 시뮬레이터</strong>
         <button type="button" className="mini-btn ghost-btn" onClick={onClose}>
           닫기
         </button>

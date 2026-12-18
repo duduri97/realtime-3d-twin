@@ -40,6 +40,7 @@ import {
   type SectionLine,
 } from './subsurfaceSection';
 import { SubsurfaceSectionPanel } from './SubsurfaceSectionPanel';
+import { DBar } from './DBar';
 import { IncidentReplayDock } from './IncidentReplayDock';
 import { trackPortfolioAction } from './portfolioAnalytics';
 
@@ -156,6 +157,7 @@ export default function App() {
       return next;
     });
   }, []);
+  const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [showGuide, setShowGuide] = useState(() => {
     try {
       return window.localStorage.getItem(GUIDE_DISMISSED_KEY) !== '1';
@@ -651,7 +653,9 @@ export default function App() {
     !replayMode && !selected && !showValveSim && viewMode !== 'MONITOR';
 
   return (
-    <div className={showReplayDock ? 'layout layout-replay' : 'layout'}>
+    <div className="twin-app" data-theme="night">
+    <DBar current="twin" title="3D 디지털 트윈" repo="realtime-3d-twin" />
+    <div className={`layout mode-${viewMode.toLowerCase()}${showReplayDock ? ' layout-replay' : ''}`}>
       {showReplayDock && (
         <IncidentReplayDock
           tick={replayTick}
@@ -671,17 +675,21 @@ export default function App() {
           }}
         />
       )}
-      <aside className="sidebar">
+      <aside className={panelCollapsed ? 'sidebar collapsed' : 'sidebar'} aria-label="둘러보기와 설정">
         <header className="brand-header">
           <div className="brand-top">
-            <h1>3D 디지털 트윈</h1>
-            <span className="ver-pill">공개 데모</span>
+            <span className="d-label">3D · Twin</span>
+            <button
+              type="button"
+              className="panel-toggle"
+              aria-expanded={!panelCollapsed}
+              onClick={() => setPanelCollapsed((v) => !v)}
+            >
+              {panelCollapsed ? '펼치기' : '접기'}
+            </button>
           </div>
+          <h1>3D 디지털 트윈</h1>
           <p className="sub">2D 지도와 3D 장면이 함께 움직여요. 아래 카드로 둘러보세요.</p>
-          <div className="eco-cross-links" style={{ marginTop: 6, paddingTop: 6 }} aria-label="공통 포털 이동">
-            <a href="https://duduri97.github.io/#projects">← duduri97</a>
-            <a href="https://github.com/duduri97" target="_blank" rel="noreferrer">GitHub ↗</a>
-          </div>
         </header>
 
         {showGuide && (
@@ -1151,7 +1159,7 @@ export default function App() {
                 ))}
               </div>
             )}
-            {customUploadLabel && <div style={{ fontSize: 11, color: '#38bdf8' }}>{customUploadLabel}</div>}
+            {customUploadLabel && <div style={{ fontSize: 11, color: 'var(--d-accent)' }}>{customUploadLabel}</div>}
             {showValveSim && <ValveIsolationPanel onClose={() => setShowValveSim(false)} />}
           </div>
         </section>
@@ -1413,6 +1421,7 @@ export default function App() {
           </>
         )}
       </main>
+    </div>
     </div>
   );
 }
