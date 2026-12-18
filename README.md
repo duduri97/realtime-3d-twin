@@ -4,10 +4,10 @@
 [![Vitest 25/25 + Playwright E2E](https://img.shields.io/badge/Tests-25%2F25_Vitest_%2B_Playwright_E2E-10b981)](https://github.com/duduri97/realtime-3d-twin/actions)
 ![Stack](https://img.shields.io/badge/Three.js_%2B_OpenLayers-React_19_%C2%B7_TypeScript-0ea5e9)
 
-> **Ecosystem Navigation**: [🌐 Tool Hub (`duduri97.github.io`)](https://duduri97.github.io/?from=github) · [**🧊 `realtime-3d-twin`**](https://github.com/duduri97/realtime-3d-twin) · [🛡️ `spatial-openapi-sdk`](https://github.com/duduri97/spatial-openapi-sdk) · [⚡ `sql-tuning-lab`](https://github.com/duduri97/sql-tuning-lab) · [🗺️ `spatial-data-qa`](https://github.com/duduri97/spatial-data-qa) · [👤 Profile](https://github.com/duduri97)
+**OpenLayers 2D 지도와 Three.js 3D 장면을 한 화면에서 동기화하는 브라우저 디지털 트윈입니다.** 백엔드 없이 브라우저만으로 실행되고, 다른 3개 저장소의 백엔드와 연동하는 모드도 있습니다.
 
-**OpenLayers 2D WMS/MVT 지도 + Three.js `InstancedMesh` 3D 디지털 트윈 통합 지오스페이셜 플랫폼**  
-별도 백엔드 설치 없이 브라우저 단독으로 즉시 동작하는 **Standalone 모드**와 4-Repo 백엔드(`spatial-openapi-sdk`, `sql-tuning-lab`, `spatial-data-qa`) 실시간 연동 모드를 모두 지원합니다.
+- **결과:** 설비 `10,000대`를 Draw Call 1회로 렌더 · 기준점 이동(RTC)으로 Float32 오차 `456.3mm → 0.008mm` · Vitest `25/25` + Playwright E2E
+- **바로 보기:** [라이브 데모 · 지하관로 단면](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=subsurface) · [60틱 사고 리플레이](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=replay) · [평행 근접굴착 탐지](https://duduri97.github.io/realtime-3d-twin/?from=github#preset=parallel)
 
 > **English Overview**: Browser-native 2D/3D geospatial digital twin built with **OpenLayers + Three.js + React 19 + TypeScript**. Renders **10,000 equipment nodes in 1 draw call** (`InstancedMesh` + Web Worker + Relative-To-Center local origin reducing Float32 jitter from `456.3mm` to `0.008mm`), features a custom **`dFdx/dFdy` screen-space white-massing GLSL shader**, **bidirectional 2D ↔ 3D spherical camera/heading sync**, **`EPSG:5186` subsurface utility cross-sections**, **7-utility excavation clearance reports**, and a **2-pass BFS underground pipe-break & valve isolation simulator**.
 
@@ -85,6 +85,10 @@ npm test          # Runs 25/25 Vitest unit suites (CRS, RTC, 2D<->3D sync, VRAM,
 npm run build     # TypeScript strict check + Vite production bundle
 npm run test:e2e  # Playwright Chromium headless E2E suite
 ```
+
+## 관련 저장소·도구
+
+> **Ecosystem Navigation**: [🌐 Tool Hub (`duduri97.github.io`)](https://duduri97.github.io/?from=github) · [**🧊 `realtime-3d-twin`**](https://github.com/duduri97/realtime-3d-twin) · [🛡️ `spatial-openapi-sdk`](https://github.com/duduri97/spatial-openapi-sdk) · [⚡ `sql-tuning-lab`](https://github.com/duduri97/sql-tuning-lab) · [🗺️ `spatial-data-qa`](https://github.com/duduri97/spatial-data-qa) · [👤 Profile](https://github.com/duduri97)
 
 ## License
 
